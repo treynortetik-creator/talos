@@ -366,6 +366,18 @@ describe('InboxScreen', () => {
     expect(within(dialog).getByRole('button', { name: 'Ask Talos' })).toBeTruthy()
   })
 
+  it('opening an unread item asks for read only while it is still new, and opening a read one asks for nothing', async () => {
+    const unread = makeItem({ title: 'Unread one', state: 'new' })
+    const read = makeItem({ title: 'Read one', state: 'read' })
+    const client = setup({ inbox: [unread, read] })
+    const update = vi.spyOn(client, 'updateInbox')
+    renderWith(<InboxScreen />, client)
+    fireEvent.click(screen.getByText('Read one'))
+    expect(update).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Unread one'))
+    expect(update.mock.calls).toEqual([[unread.id, { state: 'read', ifState: 'new' }]])
+  })
+
   it('the source link opens through the platform adapter, not window.open', async () => {
     const openExternal = vi.fn(() => true)
     setPlatform({ ...webPlatform, openExternal })

@@ -2,14 +2,17 @@
 // for the reasons, Main's start and stop, the owner's devices, the known threads, and the one line to the default thread.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { JwkP256T, MainLaunchConfig, PtyHost } from '@talos-app/protocol'
-import { postSystemRow } from '../system-post.ts'
+import { HELPER_POLL_MS, type JwkP256T, type MainLaunchConfig, type PtyHost } from '@talos-app/protocol'
+import { agentLockPath, lockHeld } from '../app-managed.ts'
+import { bridgeLiveness, readStatusFile } from '../status-file.ts'
+import { postHelperRestart, postSystemRow } from '../system-post.ts'
 import { buildLaunchEnv, processEnv } from './launch-env.ts'
 import type { LoginEnvCache } from './login-env.ts'
 import type { MainSupervisor } from './main.ts'
 import { RestartActor, type RestartActorDeps } from './main-request.ts'
 import type { MainStateExtras } from './main-state.ts'
 import { phoneThread, readAppConfig } from './notices.ts'
+import { PhoneRestart } from './phone-restart.ts'
 
 const DEV_FLAG = '--dangerously-load-development-channels'
 
@@ -96,6 +99,13 @@ export function restartActorWiring(o: {
   loginEnv: Pick<LoginEnvCache, 'current'> // the login shell's environment, as Main's start reads it (null until read)
   extras: () => MainStateExtras | undefined
   pinnedKey: (deviceId: string) => JwkP256T | undefined
+  /** Ends the bridge this supervisor hosts (MainRuntime.closeBridge). Required, so a merge that loses it does not typecheck. */
+  closeBridge: () => Promise<void>
+  /** Retries that bridge when the start brought none (MainRuntime.reviveBridge). Required for the same reason. */
+  reviveBridge: () => Promise<void>
+  closeBridgeMs?: number
+  /** The wall clock the bridge's status file is judged by (a test moves it). */
+  bridgeNow?: () => number
 }): RestartActor {
   const readCfg = () => o.readConfig(o.home, o.userHome)
   return new RestartActor({
@@ -126,6 +136,13 @@ export function restartActorWiring(o: {
     ownerStopped: () => existsSync(o.stoppedFlag),
     stop: () => o.main.stop({ quiet: true }),
     start: () => o.main.start(),
+    closeBridge: o.closeBridge,
+    reviveBridge: o.reviveBridge,
+    ...(o.closeBridgeMs ? { closeBridgeMs: o.closeBridgeMs } : {}),
+    bridgeBroken: () => {
+      const b = bridgeLiveness(join(o.home, 'status.json'), (o.bridgeNow ?? Date.now)())
+      return !(b.state === 'live' && b.relayConnected)
+    },
     pinnedKey: o.pinnedKey,
     knownThread: (id) => knownThreadIds(o.home).has(id),
     post: async (text) => {
@@ -139,4 +156,64 @@ export function restartActorWiring(o: {
       await postSystemRow({ ...processEnv(), TALOS_APP_HOME: o.home }, phoneThread(app), text)
     },
   })
+}
+
+type PhoneAskDeps = {
+  home: string
+  main: Pick<MainSupervisor, 'status'>
+  /** The Mac app runs and holds its agent lock: false, true, or undefined (cannot tell). */
+  appRunning: () => Promise<boolean | undefined>
+  now?: () => number
+}
+
+/**
+ * Should this supervisor ask the relay for the owner's restart tap now? Asking tells the phone a restart can work, so only when it
+ * can: the bridge is not connected (it takes the tap itself), no newer computer took this one's place, and somebody here acts on the
+ * request. For a CLI agent that is the Mac app, so with the app closed the phone is not offered a button that does nothing.
+ */
+export async function shouldAskForPhoneRestart(o: PhoneAskDeps): Promise<boolean> {
+  const path = join(o.home, 'status.json')
+  if (readStatusFile(path)?.mode === 'superseded') return false
+  const bridge = bridgeLiveness(path, (o.now ?? Date.now)())
+  if (bridge.state === 'live' && bridge.relayConnected) return false
+  return o.main.status().paneRunBy !== 'app' || (await o.appRunning()) === true
+}
+
+/** Asks on its own timer, so a relay that does not answer never holds up supervision. Returns the stop. */
+export function watchPhoneRestarts(o: {
+  home: string
+  userHome: string
+  main: Pick<MainSupervisor, 'status'>
+  audit: RestartActorDeps['audit']
+  pinnedKey: (deviceId: string) => JwkP256T | undefined
+  active: () => boolean
+}): () => void {
+  const phone = new PhoneRestart({
+    home: o.home,
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    audit: o.audit,
+    pinnedKey: o.pinnedKey,
+    active: o.active,
+    // an SDK agent the owner stopped while the Mac app holds the pane: nobody takes the request, and "try again" would be wrong
+    ownerStopped: () => {
+      const s = o.main.status()
+      return s.phase === 'stopped' && s.stopReason === 'user'
+    },
+    call: (body) => postHelperRestart({ ...processEnv(), TALOS_APP_HOME: o.home }, body),
+  })
+  const appRunning = () => lockHeld(agentLockPath(o.userHome))
+  let asking = false
+  const timer = setInterval(async () => {
+    if (asking || !o.active()) return
+    asking = true
+    try {
+      if (await shouldAskForPhoneRestart({ home: o.home, main: o.main, appRunning })) await phone.poll()
+    } catch {
+      // no network, or no relay set up yet: asked again at the next turn
+    } finally {
+      asking = false
+    }
+  }, HELPER_POLL_MS)
+  return () => clearInterval(timer)
 }

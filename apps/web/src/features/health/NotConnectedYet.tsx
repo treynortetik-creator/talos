@@ -1,7 +1,9 @@
 import type { PresenceT } from '@talos-app/protocol'
 import { useEffect, useRef } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
+import { useConnectionMeta } from '../../lib/connectionMeta.ts'
 import { hostWords, startStep, useHost } from '../../lib/hostWords.ts'
+import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { CHECK_SERVER, ConnectionDiagnosis } from './ConnectionDiagnosis.tsx'
@@ -37,22 +39,27 @@ export function NotConnectedYet() {
   const client = useTalosClient()
   const host = useHost()
   const agent = useTalos((s) => s.config?.agent.name) ?? 'Talos'
-  const connection = useTalos((s) => s.connection)
-  const reached = connection === 'online'
+  const real = useTalos((s) => s.connection)
+  const reached = real === 'online'
+  const liveBlocked = useConnectionMeta((m) => m.liveBlocked ?? false)
+  const blocked = reached ? false : liveBlocked
+  const connection = blocked ? 'unreachable' : real // the next dial is as blocked as the last one
   const health = useFeature('health/1') === 'on' && reached
   const { state, refresh } = useHealthStatus(undefined, health)
   const status = health && state.phase === 'ready' ? state.status : null
   const refused = status?.bridge.auth_refused_at && !status.bridge.online ? macMessage('key_refused', { host }) : null
-  const headline =
-    connection === 'connecting'
+  const headline = blocked
+    ? liveBlockedCause(blocked)
+    : connection === 'connecting'
       ? 'Connecting to your server…'
       : !reached
         ? "Can't reach your server."
         : status?.bridge.online
           ? 'Your computer has connected to the server.'
           : (refused?.cause ?? `Talos on ${hostWords(host).computer} has not connected to your server yet.`)
-  const step =
-    connection === 'connecting'
+  const step = blocked
+    ? liveBlockedNext()
+    : connection === 'connecting'
       ? 'Wait for the connection check to finish.'
       : !reached
         ? CHECK_SERVER

@@ -17,6 +17,7 @@ import {
 } from '@talos-app/protocol'
 import { dayForm } from '../../lib/format.ts'
 import { COPY, FAILED_DOT_WINDOW_MS } from './constants.ts'
+import { sameClock } from './zones.ts'
 
 export const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] as const
 export type Weekday = (typeof WEEKDAYS)[number]
@@ -112,17 +113,22 @@ export function timeOnDay(iso: string, nowMs: number, tz: string): string {
 /** A last run the row shows as "Failed": every finished status but ok and skipped (timed_out, launch_stalled, …). */
 const failedRun = (status: string) => status !== 'ok' && status !== 'running' && status !== 'skipped'
 
-/** "Tue Oct 6, 7:30 AM" in `tz`, with the zone only when it is not the device's. */
+/** "Tue Oct 6, 7:30 AM" in `tz`, with the zone only when the device's clock shows another time. */
 export function dateTimeLabel(iso: string, tz: string, deviceTz: string | null | undefined): string {
   const ms = Date.parse(iso)
   const day = `${fmt({ weekday: 'short' }, tz, ms)} ${fmt({ month: 'short', day: 'numeric' }, tz, ms)}`
   return `${day}, ${formatTime(iso, tz)}${zoneSuffix(iso, tz, deviceTz)}`
 }
 
-/** A zone suffix (" EDT") only when the scheduler's zone is not the owner's. */
-export function zoneSuffix(iso: string, schedulerTz: string, ownerTz: string | null | undefined): string {
-  if (!ownerTz || ownerTz === schedulerTz) return ''
-  return ` ${fmt({ timeZoneName: 'short' }, schedulerTz, Date.parse(iso)).split(' ').pop() ?? ''}`
+/** The short name of a zone at an instant: "EDT", "GMT+5:30", "UTC". */
+export function zoneShort(ms: number, tz: string): string {
+  return fmt({ timeZoneName: 'short' }, tz, ms).split(' ').pop() ?? ''
+}
+
+/** A zone suffix (" EDT") only when the scheduler's clock and this device's show different times at that instant. */
+export function zoneSuffix(iso: string, schedulerTz: string, deviceTz: string | null | undefined): string {
+  const ms = Date.parse(iso)
+  return sameClock(ms, schedulerTz, deviceTz) ? '' : ` ${zoneShort(ms, schedulerTz)}`
 }
 
 /** Offline, a row whose cached fire time has passed but whose catch-up window has not is waiting (a timestamp compare). */
@@ -136,10 +142,10 @@ export function waitingOffline(s: ScheduleT, nowMs: number, macOnline: boolean):
 
 export function rowStatus(
   s: ScheduleT,
-  o: { nowMs: number; tz: string; macOnline: boolean; ownerTz?: string | null },
+  o: { nowMs: number; tz: string; macOnline: boolean; deviceTz?: string | null },
 ): RowStatus {
   const when = (iso: string | undefined) =>
-    iso ? `${timeOnDay(iso, o.nowMs, o.tz)}${zoneSuffix(iso, o.tz, o.ownerTz)}` : null
+    iso ? `${timeOnDay(iso, o.nowMs, o.tz)}${zoneSuffix(iso, o.tz, o.deviceTz)}` : null
   const mk = (glyph: string, word: string, tone: Tone, time: string | null = null, running = false): RowStatus => ({
     glyph,
     word,
@@ -640,9 +646,10 @@ export type RunNowAsk = {
   /** The sheet is only for a run that repeats one, replaces one, or runs with full permissions (or has a way round a blocked background run to offer): any other Run now is one tap. */
   needsSheet: boolean
 }
-export function runNowAsk(s: ScheduleT, h: SchedulerHealthT, nowMs: number): RunNowAsk {
+export function runNowAsk(s: ScheduleT, h: SchedulerHealthT, nowMs: number, deviceTz?: string | null): RunNowAsk {
   const lines: string[] = []
   const tz = h.tz
+  const clock = (iso: string) => `${formatTime(iso, tz)}${zoneSuffix(iso, tz, deviceTz)}`
   if (s.permissions === 'full') lines.push(`Run ${s.name} now? It runs with full permissions.`)
   else lines.push(`Run ${s.name} now?`)
   let again = false
@@ -656,11 +663,11 @@ export function runNowAsk(s: ScheduleT, h: SchedulerHealthT, nowMs: number): Run
     lines.push("This is an extra run. It doesn't use up any of its scheduled times.")
   } else if (ranToday) {
     again = true
-    const at = s.last_run?.started_at ? formatTime(s.last_run.started_at, tz) : 'earlier'
+    const at = s.last_run?.started_at ? clock(s.last_run.started_at) : 'earlier'
     lines.push(`It already ran today at ${at}. Run again?`)
   } else if (s.next_run && Date.parse(s.next_run) > nowMs && dayKey(Date.parse(s.next_run), tz) === dayKey(nowMs, tz)) {
     replaces = true
-    lines.push(`This counts as today's run; the ${formatTime(s.next_run, tz)} run won't happen.`)
+    lines.push(`This counts as today's run; the ${clock(s.next_run)} run won't happen.`)
   }
   const offerSession =
     s.runner === 'headless' &&
@@ -762,19 +769,21 @@ const toolsOf = (t: string) =>
     .map((x) => x.trim())
     .filter(Boolean)
 
+/** True once the owner has changed any part of the schedule itself. */
+export const whenTouched = (before: FormState, after: FormState): boolean =>
+  after.kind !== before.kind ||
+  after.time !== before.time ||
+  !same(after.days, before.days) ||
+  after.monthdays !== before.monthdays ||
+  after.onceDate !== before.onceDate
+
 /** The `set` of an update: ONLY what differs from the form the owner opened (S5.4). Nothing from the cached detail is resent. */
 export function touchedSet(before: FormState, after: FormState): Extract<ScheduleChangeT, { op: 'update' }>['set'] {
   const set: Record<string, unknown> = {}
   if (after.name !== before.name) set.name = after.name.trim()
   if (after.description !== before.description) set.description = after.description
   if (after.prompt !== before.prompt) set.prompt = after.prompt
-  if (
-    after.kind !== before.kind ||
-    after.time !== before.time ||
-    !same(after.days, before.days) ||
-    after.monthdays !== before.monthdays ||
-    after.onceDate !== before.onceDate
-  ) {
+  if (whenTouched(before, after)) {
     const w = whenFromForm(after)
     if (w) set.when = w
   }

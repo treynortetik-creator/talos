@@ -356,11 +356,12 @@ public enum AutoUpdate {
   }
 
   /// Whether the swap process of a pending update is still at work: its pid alive with the start time recorded for it, and the update
-  /// younger than `applyCap`. `processStart`: the kernel's start time of a pid (nil: gone).
-  public static func helperAlive(_ p: Pending, now: Double, processStart: (Int32) -> Double?) -> Bool {
+  /// awake for less than `applyCap`. `processStart`: the kernel's start time of a pid (nil: gone). `awakeStart`: that start on the `awake`
+  /// clock. Awake time, or a night with the lid closed uses the cap up and a good update is rolled back (#2301).
+  public static func helperAlive(_ p: Pending, awake: Double, processStart: (Int32) -> Double?, awakeStart: (Int32) -> Double?) -> Bool {
     guard p.helper_pid > 1, let want = p.helper_started, let got = processStart(p.helper_pid), abs(got - want) < 0.001 else { return false }
-    guard let started = ISOTime.parse(p.started_at) else { return false }
-    return now - started < applyCap
+    guard let began = awakeStart(p.helper_pid) else { return true }  // unreadable: never a reason to roll back
+    return awake - began < applyCap
   }
 
   /// A failed release is not tried again within `retryFailedAfter` of its failure. `record`: version to when it failed (seconds).

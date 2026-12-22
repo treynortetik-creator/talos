@@ -783,7 +783,7 @@ describe('Main auto-memory and the usage-limit switch in the worker settings', (
     )
     expect(mac).not.toMatch(/settings\["enabledMcpjsonServers"\] = \[WorkerMcp\.appName\]\s*\n/)
     const linux = readFileSync(join(import.meta.dir, '../../src/supervisor/worker-spec.ts'), 'utf8')
-    expect(linux).toContain('if (!i.rooted && inAgentFolder) settings = projectMcp.apply(settings)')
+    expect(linux).toContain('if (inAgentFolder) settings = projectMcp.apply(settings)')
     expect(linux).toContain('const inAgentFolder = isAgentFolder(cwd, i.agentDir)')
     // the same rule on both: the two real paths equal exactly, a trailing slash aside
     const spec = readFileSync(join(import.meta.dir, '../../src/supervisor/worker-mcp-spec.ts'), 'utf8')

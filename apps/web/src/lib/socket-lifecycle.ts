@@ -72,11 +72,13 @@ export function createSocketLifecycle(c: SocketCtx) {
   function onPageShow(e?: Event) {
     if ((e as PageTransitionEvent | undefined)?.persisted) probeSocket('back', awayMs())
   }
-  /** How long the page was hidden until now; read once, so the events of one return do not each count it. */
+  /** How long the page was hidden until now; read once, so the events of one return do not each count it. The network watch hears it here too. */
   function awayMs(): number {
     const at = c.hiddenAt
     c.hiddenAt = null
-    return at === null ? 0 : now() - at
+    const away = at === null ? 0 : now() - at
+    c.blocked.back(away)
+    return away
   }
 
   /**

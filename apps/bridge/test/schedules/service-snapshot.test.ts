@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ScheduleSnapshotT } from '@talos-app/protocol'
 import { AdapterError } from '../../src/schedules/chronos-adapter.ts'
+import { noteChronos } from '../../src/schedules/doctor-command.ts'
 import { ScheduleService } from '../../src/schedules/service.ts'
 import { FAILURE_WORDS, failKeys, quietMissKey } from '../../src/schedules/service-shared.ts'
 import {
@@ -209,6 +210,7 @@ describe('degraded: a scheduler that would not run', () => {
   }
 
   test('a spawn or exit failure keeps its message and gets the doctor fix, whatever problem was seen before', () => {
+    noteChronos(null) // an earlier file of the same run may have left its own Chronos behind
     for (const kind of ['spawn', 'exit'] as const) {
       const issue = run(new AdapterError(kind, `chronos api snapshot: ${kind}: it broke`), {
         code: 'adapter_timeout',

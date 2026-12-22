@@ -1,5 +1,6 @@
 // The first-week screens, rendered for each computer the agent can run on: a Mac reads its sentences as before; a
-// Windows PC, a Linux box and a computer not known yet (every first pairing) read no "Mac" (lib/hostWords.ts).
+// computer not known yet (every first pairing) reads no "Mac" (lib/hostWords.ts). An older bridge that still says
+// 'windows' or 'linux' reads as a computer not known yet.
 import { HOST_LINUX_FEATURE, HOST_MAC_FEATURE, HOST_WINDOWS_FEATURE, type Host } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -22,14 +23,16 @@ const FEATURE: Record<Host, string> = {
   windows: HOST_WINDOWS_FEATURE,
   linux: HOST_LINUX_FEATURE,
 }
-const HOSTS: Array<Host | null> = ['mac', 'windows', 'linux', null]
+const HOSTS: Array<Host | null> = ['mac', null]
+// the protocol's Host still has these two: an older bridge may send them
+const OLD_BRIDGE_HOSTS: Host[] = ['windows', 'linux']
 const MAC_WORD = /\bMac\b/
 
 function on(
   host: Host | null,
   patch: (s: ReturnType<ReturnType<typeof createFakeClient>['store']['getState']>) => object = () => ({}),
 ) {
-  const client = createFakeClient({ host: host ?? 'none' })
+  const client = createFakeClient({ host: host === 'mac' ? 'mac' : 'none' })
   const s = client.store.getState()
   const rest = (s.presence.features ?? []).filter((f) => !Object.values(FEATURE).includes(f))
   client.store.setState({ presence: { ...s.presence, features: host ? [FEATURE[host], ...rest] : rest } })
@@ -46,7 +49,7 @@ beforeEach(() => localStorage.clear())
 afterEach(() => cleanup())
 
 describe('rendered for each host', () => {
-  it("the schedules screens: a Mac's words as before; elsewhere no Mac, and no Chronos command off a Mac", () => {
+  it("the schedules screens: a Mac's words as before; elsewhere no Mac", () => {
     for (const host of HOSTS) {
       const r = on(host)
       const empty = r(<EmptyState kind="not_installed" agent="Talos" snapshot={null} onTell={() => {}} />)
@@ -62,18 +65,6 @@ describe('rendered for each host', () => {
         continue
       }
       for (const t of [empty, offline, banner]) expect(t, `${host}`).not.toMatch(MAC_WORD)
-      // off a Mac: Chronos runs jobs in a Talos thread only; the PC's Setup installs it, so there it is a Setup to finish
-      if (host === 'windows') expect(empty).toBe('Run Talos Setup again to set up scheduled jobs.')
-      if (host === 'linux') {
-        expect(empty).toContain(
-          'Run the Talos installer again to set up scheduled jobs here: jobs that run in a Talos thread work on Linux.',
-        )
-        expect(empty).toContain('./install.sh')
-        expect(empty).not.toContain('git clone')
-        expect(empty).toContain('Then run talos-app schedules adopt.')
-      }
-      // nothing on the PC says a job "works" until the after-sign-in check passes (Pantheon)
-      if (host === 'windows') expect(empty).not.toMatch(/\bwork/i)
     }
   })
 
@@ -81,7 +72,7 @@ describe('rendered for each host', () => {
     for (const host of HOSTS) {
       const t = on(host)(<OfflineBadge offline="mac" />)
       cleanup()
-      expect(t).toBe(host === 'mac' ? 'Mac offline' : host === 'windows' ? 'PC offline' : 'Computer offline')
+      expect(t).toBe(host === 'mac' ? 'Mac offline' : 'Computer offline')
     }
   })
 
@@ -98,11 +89,9 @@ describe('rendered for each host', () => {
         )
         continue
       }
-      // a first pairing (unknown host) names every platform's way, a Mac's included; nothing else says Mac
+      // a first pairing (unknown host) names the Mac's way; nothing else says Mac
       expect(t.replace(PAIR_WAYS, ''), `${host}`).not.toMatch(MAC_WORD)
-      if (host === 'windows') expect(t).toMatch(/Pair a phone…/)
-      if (host === 'windows') expect(t).not.toMatch(/talos-app|scan/)
-      if (host === null) expect(t).toContain(PAIR_WAYS)
+      expect(t).toContain(PAIR_WAYS)
     }
   })
 })
@@ -112,9 +101,11 @@ describe('the remembered host', () => {
     expect(rememberedHost()).toBeNull()
     rememberHost(null)
     expect(rememberedHost()).toBeNull()
-    rememberHost('linux')
-    expect(rememberedHost()).toBe('linux')
-    expect(hostFrom(undefined)).toBe('linux') // before sign-in and while offline
+    rememberHost('linux') // not kept: only a Mac is known
+    expect(rememberedHost()).toBeNull()
+    rememberHost('mac')
+    expect(rememberedHost()).toBe('mac')
+    expect(hostFrom(undefined)).toBe('mac') // before sign-in and while offline
     expect(hostFrom([HOST_MAC_FEATURE])).toBe('mac')
     localStorage.setItem('talos.host', 'amiga')
     expect(rememberedHost()).toBeNull()
@@ -135,28 +126,59 @@ describe('learning the host', () => {
   })
 })
 
-describe('the schedule form off a Mac', () => {
-  const BACKGROUND = /in the background \(no agent needed\)|runs without your agent/i
-  it('a Mac keeps both runners, as before; elsewhere only a Talos thread, and the line says why', () => {
+describe('the schedule form', () => {
+  const BACKGROUND = /in the background \(no agent needed\)/i
+  it('a Mac and a computer not known yet both keep every runner and permission', () => {
     for (const host of HOSTS) {
       const t = on(host)(<ScheduleForm mode="create" />)
       cleanup()
-      if (host === 'mac') {
-        expect(t).toContain('With my live agent')
-        expect(t).toContain('In the background (no agent needed)')
-        expect(t).toContain('Only the tools I list')
-        continue
-      }
-      if (host === null) continue // not known yet: the Mac's form, as an older bridge has always had
-      expect(t, `${host}`).not.toMatch(BACKGROUND)
-      expect(t, `${host} form says Mac`).not.toMatch(/\bMac\b/)
-      expect(t).toContain('In a Talos thread')
-      expect(t, `${host} offers listed tools`).not.toContain('Only the tools I list')
-      expect(t).toContain(
-        host === 'windows'
-          ? "Jobs that run by themselves in the background need a timer that isn't on a Windows PC yet."
-          : "Jobs that run by themselves in the background need a timer that isn't on this computer yet.",
-      )
+      expect(t, `${host}`).toMatch(BACKGROUND)
+      expect(t).toContain('With my live agent')
+      expect(t).toContain('Only the tools I list')
     }
+  })
+})
+
+describe("an older bridge that still says 'windows' or 'linux'", () => {
+  const screens = (host: Host | null) => {
+    const r = on(host)
+    const out: string[] = []
+    for (const ui of [
+      <EmptyState key="a" kind="not_installed" agent="Talos" snapshot={null} onTell={() => {}} />,
+      <EmptyState key="b" kind="mac_offline" agent="Talos" snapshot={null} onTell={() => {}} />,
+      <OfflineBanner key="c" asOf={null} />,
+      <OfflineBadge key="d" offline="mac" />,
+      <ScheduleForm key="e" mode="create" />,
+    ]) {
+      out.push(r(ui))
+      cleanup()
+    }
+    on(host, () => ({ connection: 'online', deviceId: 'd_test', devicePinned: false }))(<Banners />)
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    out.push(document.body.textContent ?? '')
+    cleanup()
+    return out
+  }
+
+  it('every screen reads exactly as for a computer not known yet, and none of it says Mac', () => {
+    const unknown = screens(null)
+    for (const h of OLD_BRIDGE_HOSTS) {
+      const seen = screens(h)
+      expect(seen, h).toEqual(unknown)
+      for (const t of seen) expect(t.replace(PAIR_WAYS, ''), h).not.toMatch(MAC_WORD)
+    }
+  })
+
+  it('it is not taken for a Mac, even when this device remembers one, and it is not remembered', () => {
+    rememberHost('mac')
+    for (const h of OLD_BRIDGE_HOSTS) expect(hostFrom([FEATURE[h]]), h).toBeNull()
+    localStorage.clear()
+    for (const h of OLD_BRIDGE_HOSTS) {
+      rememberHost('mac') // heard earlier: the older bridge heard now replaces it
+      rememberHost(h)
+      expect(rememberedHost(), h).toBeNull()
+    }
+    localStorage.setItem('talos.host', 'windows') // written by an earlier version of the app
+    expect(rememberedHost()).toBeNull()
   })
 })

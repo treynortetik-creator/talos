@@ -495,3 +495,31 @@ export function channelsInArgv(args: string[]): string[] {
   }
   return out
 }
+
+/**
+ * The token was refused: the last answer on screen is Claude Code's `● Please run /login · API Error: 401 …` (seen with a
+ * refused CLAUDE_CODE_OAUTH_TOKEN on 2.1.322, fixture token-refused-401.txt). Only the LAST `●` row counts, so a later answer
+ * clears it.
+ */
+export function tokenRefused(rows: readonly string[]): boolean {
+  const answers = rows.map(clean).filter((r) => r.startsWith('● '))
+  const last = answers[answers.length - 1]
+  // the whole row Claude Code draws, never a bare "API Error: 401" a model's own answer could start with
+  return last !== undefined && /^● Please run \/login · API Error: 401\b/.test(last)
+}
+
+/**
+ * Claude Code says it is not signed in: its input box is up, and the row just above the box's top rule ends with
+ * `Not logged in · Run /login` (2.1.322, fixture not-logged-in.txt: onboarding done, no credentials; it then also starts the
+ * project's MCP servers). Only that row counts, never the same words anywhere else on screen.
+ */
+export function notLoggedIn(rows: readonly string[]): boolean {
+  // no dialog drawn over the box, and the box is the one at the bottom (only its footer below it), never a quoted one
+  if (liveDialog([...rows]).kind !== 'none') return false
+  const box = inputBox([...rows])
+  if (!box) return false
+  if (rows.slice(box[1] + 1).filter((r) => r.trim() !== '').length > 3) return false
+  // the status row as Claude Code draws it: right-aligned (a run of spaces first), the words last
+  const above = rows[box[0] - 2]
+  return above !== undefined && /^ {20,}(\S.* · )?Not logged in · Run \/login\s*$/i.test(above)
+}

@@ -10,8 +10,12 @@ export type DurableResult = { state: 'acked'; seq?: number } | { state: 'queued'
 
 export interface Transport {
   readonly live: boolean
-  /** Frames the relay stores (reply, card.*, transcript, thread.*, config.sync, inbox.update, device.pinned). */
-  sendDurable(frame: Frame): Promise<DurableResult>
+  /**
+   * Frames the relay stores (reply, card.*, transcript, thread.*, config.sync, inbox.update, device.pinned).
+   * `record` writes what goes with the frame (its history row). Only the live bridge's transport runs it, in the transaction
+   * that queues the frame, so both are kept or neither is; use `sendRecorded` (recorded-send.ts) instead of passing it.
+   */
+  sendDurable(frame: Frame, record?: () => void): Promise<DurableResult>
   /** ack, error, receipt, status, history.page. Dropped when there is no socket. */
   sendEphemeral(frame: Frame): boolean
   /**
@@ -230,10 +234,19 @@ export class LiveTransport implements Transport {
     return this.client.send(frame as unknown as Record<string, unknown>)
   }
 
-  async sendDurable(frame: Frame): Promise<DurableResult> {
+  async sendDurable(frame: Frame, record?: () => void): Promise<DurableResult> {
     assertFrameFits(frame)
+    const queue = () => this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now())
     try {
-      this.store.outboxAdd(frame.id, frame.type, JSON.stringify(frame), this.clock.now())
+      if (record) {
+        // committed before the frame goes out, so the relay's ack finds the history row
+        this.store.db
+          .transaction(() => {
+            queue()
+            record()
+          })
+          .immediate()
+      } else queue()
     } catch (e) {
       throw new OutboxEnqueueError((e as Error).message, { cause: e })
     }

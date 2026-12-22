@@ -1,7 +1,7 @@
 // Reading, copying and writing an agent folder's settings files (and .mcp.json) without being steered by a link. The agent can make links in
 // its own folder, and can swap a link, or a whole folder above a file, while this runs. So:
 //   1. a file is resolved ONCE to its real path and that path is checked against the protected roots (the Talos home, the Claude config folders);
-//   2. it is opened at that real path with O_NOFOLLOW, and then WHERE THE OPEN DESCRIPTOR REALLY IS is read back (fd-path.ts) and must be exactly
+//   2. it is opened at that real path following no link (macOS: in any component), and then WHERE THE OPEN DESCRIPTOR REALLY IS is read back (fd-path.ts) and must be exactly
 //      that path, outside the roots (a folder swapped between 1 and the open shows up here: the descriptor is somewhere else);
 //   3. everything after that goes through descriptors: the read; a backup and a new content are created under a directory that was opened and
 //      verified the same way (its descriptor's real path must be the directory that was checked), each new file's descriptor is checked too, and the
@@ -9,6 +9,7 @@
 // When where a descriptor is cannot be had, the answer is a refusal, never a guess.
 import { randomBytes } from 'node:crypto'
 import {
+  type BigIntStats,
   closeSync,
   constants,
   existsSync,
@@ -25,6 +26,7 @@ import {
 import { basename, dirname, join } from 'node:path'
 import { fdPathIs, renameInDir } from './fd-path.ts'
 import { realFileSync } from './real-file.ts'
+import { isSameOneNameFile, O_NOFOLLOW_ANY, openLooked } from './safe-open.ts'
 
 /** An open, checked file: its real path, its content as read from the descriptor, its mode, and the protected roots it was checked against. */
 export type Checked = {
@@ -39,8 +41,13 @@ export type Checked = {
 }
 export type Problem = { problem: string }
 export type Seen = { dev: number; ino: number; mtimeMs: number; size: number }
-/** Test-only seams: `afterResolve` runs between the file being resolved and being opened, `afterDirVerified` between a folder being verified and a file being made in it (a test swaps a folder there). */
-export const safeSeams: { afterDirVerified?: () => void; beforeDirOpen?: () => void; afterResolve?: () => void } = {}
+/** Test-only seams: `afterResolve` runs between the file being resolved and being opened, `afterOpen` between that open and the first look at the handle, `afterDirVerified` between a folder being verified and a file being made in it (a test swaps a folder there). */
+export const safeSeams: {
+  afterDirVerified?: () => void
+  beforeDirOpen?: () => void
+  afterResolve?: () => void
+  afterOpen?: () => void
+} = {}
 export type OpenSeam = { afterResolve?: () => void }
 
 function insideRoots(real: string, roots: readonly string[]): string | undefined {
@@ -119,8 +126,16 @@ export function openChecked(
   if (problem) return { problem }
   ;(seam.afterResolve ?? safeSeams.afterResolve)?.()
   let fd: number
+  let oneName: boolean
+  let seen: BigIntStats
+  // `real` has no link in it, so macOS can refuse one in any component (O_NOFOLLOW together with it is EINVAL there)
+  const noLinks = process.platform === 'darwin' ? O_NOFOLLOW_ANY : constants.O_NOFOLLOW
   try {
-    fd = openSync(real, (write ? constants.O_RDWR : constants.O_RDONLY) | constants.O_NOFOLLOW)
+    ;({ fd, oneName, seen } = openLooked(real, () => {
+      const opened = openSync(real, (write ? constants.O_RDWR : constants.O_RDONLY) | noLinks)
+      safeSeams.afterOpen?.()
+      return opened
+    }))
   } catch {
     return { problem: `${path} could not be opened as the file that was checked; nothing was changed.` }
   }
@@ -147,6 +162,13 @@ export function openChecked(
   if (!there.same || root) {
     closeSync(fd)
     return { problem: pathProblem(path, actual, root, st) }
+  }
+  // the name was looked at before the open: a second name taken away since leaves one on the descriptor (safe-open.ts). And
+  // the descriptor is looked at again now, and this must stay AFTER the path was asked: on macOS lsof prints whichever name of
+  // the file was looked up last (measured on APFS), so an agent that links and opens a name chooses the answer; the link moves ctime
+  if (!oneName || !isSameOneNameFile(seen, fstatSync(fd, { bigint: true }))) {
+    closeSync(fd)
+    return { problem: `${path} changed while it was being checked; nothing was changed.` }
   }
   const stat = { dev: st.dev, ino: st.ino, mtimeMs: st.mtimeMs, size: st.size }
   return { fd, real, text: readFileSync(fd, 'utf8'), mode: st.mode & 0o777, stat, writable: write, roots }

@@ -1,7 +1,7 @@
 // The Needs-you home (spec 8.2). Tabs, grouped rows, long-press menu, "What did I miss?" chip, "Ask {agent}" FAB.
 import type { CardT, ThreadStatusT } from '@talos-app/protocol'
 import { LEGACY_TOO_LONG_BODY, ownValue, PERMISSION_TOO_LONG_BODY } from '@talos-app/protocol'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { NavigateFunction } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { shortAge } from '../../lib/format.ts'
@@ -24,11 +24,12 @@ import { searchBoxKeys } from '../../ui/keys.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { Meander } from '../../ui/Meander.tsx'
 import { ThreadIcon } from '../../ui/ThreadIcon.tsx'
+import { useFirstRun } from '../agent-config/firstRun.ts'
 import { BugHeaderButton } from '../bugreport/BugButton.tsx'
-import { isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
+import { awaitsOwner, isAltered, killedWord, resultOverdue } from '../cards/logic.ts'
 import { NavScope } from '../cards/nav.tsx'
 import { talosToolWordsOf } from '../cards/talosToolWords.ts'
-import { revealHidden, useNow, useRelayNow } from '../cards/util.ts'
+import { revealHidden } from '../cards/util.ts'
 import type { HomeScreenProps } from '../contracts.ts'
 import { HealthBanner } from '../health/HealthBanner.tsx'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
@@ -36,33 +37,15 @@ import { snoozeUntil } from '../inbox/logic.ts'
 import { offerUndo, UndoStrip } from '../inbox/undo.tsx'
 import { newestSeq } from '../threads/newestMessage.ts'
 import { readUpTo } from '../threads/readSeq.ts'
-import { buildHome, type HomeRow } from './groups.ts'
+import type { HomeRow } from './groups.ts'
 import { SetupCard } from './SetupCard.tsx'
+import { loadSnoozed, saveSnoozed } from './snooze.ts'
+import { useHomeModel } from './useHomeModel.ts'
 
 const LONG_PRESS_MS = 500
 const SNOOZE_MS = 60 * 60 * 1000
-const SNOOZE_KEY = 'talos.home.snoozed'
 
-/** Snoozes kept on this device, minus any that already ran out. A bad or missing store reads as none. */
-export function loadSnoozed(nowMs: number): Map<string, number> {
-  const out = new Map<string, number>()
-  try {
-    const raw = JSON.parse(localStorage.getItem(SNOOZE_KEY) ?? '{}') as unknown
-    if (raw && typeof raw === 'object' && !Array.isArray(raw))
-      for (const [id, until] of Object.entries(raw)) if (typeof until === 'number' && until > nowMs) out.set(id, until)
-  } catch {
-    /* unreadable: start empty */
-  }
-  return out
-}
-export function saveSnoozed(map: ReadonlyMap<string, number>, nowMs: number): void {
-  try {
-    const live = Object.fromEntries([...map].filter(([, until]) => until > nowMs))
-    localStorage.setItem(SNOOZE_KEY, JSON.stringify(live))
-  } catch {
-    /* no storage: the snooze holds until he leaves the screen */
-  }
-}
+export { loadSnoozed, saveSnoozed }
 
 const CAPS = 'text-xs font-semibold uppercase tracking-[var(--tracking-caps)]'
 
@@ -94,9 +77,12 @@ function rowStatus(row: HomeRow, nowMs: number): Status {
   }
   if (row.kind === 'snoozed') return { word: 'Snoozed', tone: 'text-text-2' }
   const st: ThreadStatusT['state'] | undefined = row.status?.state
+  // a thread listed under Needs you says so, whatever its own status reads (a session's wait is not a thread status)
+  if (row.reason !== undefined) return { word: 'Needs you', tone: 'rounded-pill bg-accent px-1.5 text-on-accent' }
   if (st === 'working') return { word: 'Working', tone: 'text-accent-text' }
   if (st === 'queued') return { word: 'Queued', tone: 'text-text-2' }
   if (st === 'on_call') return { word: 'On a call', tone: 'text-info' }
+  if (st === 'needs_you') return { word: 'Needs you', tone: 'rounded-pill bg-accent px-1.5 text-on-accent' }
   return { word: 'Ready', tone: 'text-ok' }
 }
 
@@ -136,9 +122,11 @@ function rowReason(row: HomeRow): string {
     return revealHidden(card.result?.text ?? card.summary ?? card.title)
   }
   if (row.kind === 'snoozed') return row.item.agent_summary ?? row.item.summary
+  if (row.reason) return row.reason
   if (row.status?.label) return row.status.label
   if (row.unread > 0) return `${row.unread} new`
   const st = row.status?.state
+  if (st === 'needs_you') return 'Waiting on you'
   return st === 'working' ? 'Working…' : st === 'queued' ? 'Waiting its turn' : st === 'on_call' ? 'On a call' : 'Idle'
 }
 
@@ -177,6 +165,19 @@ function dateLine(nowMs: number, timeZone: string): string {
   } catch {
     return new Intl.DateTimeFormat('en-GB', o).format(nowMs)
   }
+}
+
+/**
+ * True while first run still has this Home to hand over (to Welcome or the Setup thread): the one-time tip waits, or it is
+ * used up on a screen the owner never gets to read. The older flow ends first run a moment before it leaves Home, so a
+ * Home that saw it due and then the Setup thread opened (`card`) keeps waiting; the next Home shows the tip.
+ */
+function useTipWaits(): boolean {
+  const due = useFirstRun((s) => s.stage !== null)
+  const opened = useFirstRun((s) => s.card)
+  const [wasDue, setWasDue] = useState(due)
+  if (due && !wasDue) setWasDue(true)
+  return due || (wasDue && opened)
 }
 
 function FirstChatTip({ chatButton }: { chatButton: string }) {
@@ -218,13 +219,9 @@ export function HomeScreen(_props: HomeScreenProps) {
 
 function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
   const client = useTalosClient()
-  const now = useNow(30_000)
-  const relayNow = useRelayNow(30_000) // card expiry is on the relay's clock
+  const tipWaits = useTipWaits()
+  const { model, now, relayNow, localSnoozed } = useHomeModel()
   const cards = useTalos((s) => s.cards)
-  const threads = useTalos((s) => s.threads)
-  const statuses = useTalos((s) => s.statuses)
-  const unread = useTalos((s) => s.unread)
-  const inbox = useTalos((s) => s.inbox)
   const catchup = useTalos((s) => s.catchup)
   const config = useTalos((s) => s.config)
   const agent = config?.agent.name ?? 'Talos'
@@ -233,17 +230,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
 
   const [tab, setTab] = useState<'needs' | 'next'>('needs')
   const [query, setQuery] = useState('')
-  const [localSnoozed, setLocalSnoozed] = useState<ReadonlyMap<string, number>>(() => loadSnoozed(Date.now()))
   const [menuFor, setMenuFor] = useState<HomeRow | null>(null)
-
-  const model = useMemo(
-    () =>
-      buildHome(
-        { cards, threads, statuses, unread, inbox },
-        { nowMs: now, cardNowMs: relayNow, timeZone, localSnoozed },
-      ),
-    [cards, threads, statuses, unread, inbox, now, relayNow, timeZone, localSnoozed],
-  )
 
   const q = query.trim().toLowerCase()
   const visible = (rows: HomeRow[]) =>
@@ -271,7 +258,6 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       offerUndo(row.item, 'snoozed')
     } else next.set(row.id, now + SNOOZE_MS)
     saveSnoozed(next, now)
-    setLocalSnoozed(next)
     setMenuFor(null)
   }
   const markDone = (row: HomeRow) => {
@@ -281,12 +267,22 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       const st = client.store.getState()
       const upTo = Math.max(newestSeq(ownValue(st.messages, row.thread.id)), readUpTo(st))
       if (upTo > 0) client.markThreadRead(row.thread.id, upTo)
+      // the row's own status, as the owner saw it: a mark the agent set while this menu was open stays
+      if (row.status?.state === 'needs_you') client.markThreadDone(row.thread.id, row.status.since)
     }
     if (row.kind === 'snoozed') {
       void client.updateInbox(row.item.id, { state: 'done' })
       offerUndo(row.item, 'done')
     }
     setMenuFor(null)
+  }
+
+  // Snooze only holds back a card that still waits on the owner. The card is read live: it can be decided, or run out,
+  // while its menu is open.
+  const canSnooze = (row: HomeRow): boolean => {
+    if (row.kind !== 'card') return true
+    const card = cards.find((c) => c.id === row.id)
+    return card !== undefined && awaitsOwner(card, relayNow)
   }
 
   const allEmpty = model.groups.every((g) => g.rows.length === 0)
@@ -307,7 +303,10 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
     </div>
   )
 
-  const working = model.groups.some((g) => g.id === 'working' && g.rows.length > 0)
+  // a snoozed thread that is still working sits in Up next, and the mascot still works with it
+  const working =
+    model.groups.some((g) => g.id === 'working' && g.rows.length > 0) ||
+    model.upNext.some((r) => r.kind === 'thread' && r.status?.state === 'working')
   const mood = useMacMascotState(working)
 
   const list = (rows: HomeRow[]) => (
@@ -336,7 +335,7 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
       <HealthBanner />
 
       <div className="flex flex-col gap-3 px-4 pt-4">
-        <FirstChatTip chatButton={allEmpty ? `Talk to ${agent}` : `Ask ${agent}`} />
+        {tipWaits ? null : <FirstChatTip chatButton={allEmpty ? `Talk to ${agent}` : `Ask ${agent}`} />}
         <SetupCard onSettings={() => navigate('/settings/notifications')} />
         <div className="flex items-center gap-2">
           <Input
@@ -432,11 +431,11 @@ function HomeScreenInner({ navigate }: { navigate: NavigateFunction }) {
         {menuFor ? (
           <SheetContent aria-describedby={undefined} className="space-y-1">
             <SheetTitle className="truncate text-sm text-text-2">Actions for {rowTitle(menuFor)}</SheetTitle>
-            {menuFor.kind === 'card' && isAltered(menuFor.card) ? null : (
+            {canSnooze(menuFor) ? (
               <Button variant="outline" className="w-full" onClick={() => snooze(menuFor)}>
                 Snooze
               </Button>
-            )}
+            ) : null}
             {menuFor.kind !== 'card' ? (
               <Button variant="outline" className="w-full" onClick={() => markDone(menuFor)}>
                 Mark done
@@ -514,7 +513,15 @@ function HomeRowView({
         <RowIcon row={row} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium text-text">{rowTitle(row)}</span>
-          <span className="block truncate text-sm text-text-2">{rowReason(row)}</span>
+          <span
+            className={cn(
+              'block text-sm text-text-2',
+              // a wait's cause ("... · sign in") comes last in the thread screen's words: two lines keep it on a phone
+              row.kind === 'thread' && row.reason !== undefined ? 'line-clamp-2' : 'truncate',
+            )}
+          >
+            {rowReason(row)}
+          </span>
         </span>
         <span className="flex shrink-0 flex-col items-end gap-1">
           <span className={cn(CAPS, status.tone)}>{status.word}</span>

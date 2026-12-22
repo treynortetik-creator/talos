@@ -1,6 +1,6 @@
 // "Add plugin to agent": ONE card; the owner's own signed tap makes the BRIDGE run `claude plugin install <name>@<marketplace> --scope user` against the
 // agent's config folder; the card lists the plugin's hook events and, for PermissionRequest or PreToolUse, says it can approve tool calls without
-// asking the phone (one tick, a warning, never a refusal); nothing is installed on a Talos distro; the plugin's servers are offered to each thread's MCP
+// asking the phone (one tick, a warning, never a refusal); the plugin's servers are offered to each thread's MCP
 // list. Real bridge and ledger, a fake `claude` and a temp config folder. No real claude.
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -60,7 +60,6 @@ async function start(over: Partial<PluginDeps> = {}, threads: unknown[] = []) {
   const calls: Calls = []
   const deps: PluginDeps = {
     claudeDir: async () => ({ dir: claudeDir, set: true }),
-    rooted: () => false,
     claudeBin: () => '/usr/bin/claude',
     run: async (argv, env) => {
       calls.push({ argv, env })
@@ -202,14 +201,6 @@ describe('the request', () => {
     expect(calls).toHaveLength(0)
   })
 
-  test('on a Talos distro (the kit is root’s): refused with a plain reason, no card, nothing installed', async () => {
-    const { x, svc, calls } = await start({ rooted: () => true })
-    expect(await svc.request('notes', 'market')).toEqual({ ok: false, text: W.rooted })
-    await sleep(t(150)) // timing-ok: negative window
-    expect(cards(x)).toHaveLength(0)
-    expect(calls).toHaveLength(0)
-  })
-
   test('no Claude Code on this computer: said, no card', async () => {
     const { svc } = await start({ claudeBin: () => undefined })
     expect(await svc.request('notes', 'market')).toEqual({ ok: false, text: W.noClaude })
@@ -278,18 +269,6 @@ describe('the owner’s tap', () => {
     const text = updates(failing.x, c.id).find((u) => u.state === 'failed')?.result?.text ?? ''
     expect(text).toContain('Nothing was added')
     expect(text).not.toContain('SECRET-TOKEN')
-  })
-
-  test('the distro check is made again at the tap: a box that became a Talos distro runs nothing', async () => {
-    let rooted = false
-    const { x, svc, calls } = await start({ rooted: () => rooted })
-    await svc.request('notes', 'market')
-    await eventually(() => expect(cards(x)).toHaveLength(1))
-    rooted = true
-    const c = cards(x)[0] as CardT
-    await x.app.resolveCard(c, 'primary', c.payload_hash)
-    await eventually(() => expect(updates(x, c.id).some((u) => u.state === 'failed')).toBe(true))
-    expect(calls).toHaveLength(0)
   })
 })
 
@@ -376,10 +355,10 @@ describe('the signed plugin.add.request frame', () => {
   })
 
   test('names that are not plain never reach the bridge (the frame is refused by its schema), and a refusal is answered in words', async () => {
-    const { x } = await start({ rooted: () => true })
+    const { x } = await start({ claudeBin: () => undefined })
     await x.app.sendPluginAddRequest('notes', 'market')
     await eventually(() => expect(results(x)).toHaveLength(1))
-    expect(results(x)[0]).toMatchObject({ ok: false, text: W.rooted })
+    expect(results(x)[0]).toMatchObject({ ok: false, text: W.noClaude })
     expect(cards(x)).toHaveLength(0)
   })
 })
@@ -456,8 +435,8 @@ describe('one thread only', () => {
   async function ask(over: Parameters<typeof fake>[2] = {}, threads: unknown[] = [trip, work]) {
     const calls: Calls = []
     // the service reads these at each call, so a test can change them after it has started
-    const deps = { rooted: false, run: undefined as unknown as PluginDeps['run'] }
-    const s = await start({ rooted: () => deps.rooted, run: (argv, env, ms) => deps.run(argv, env, ms) }, threads)
+    const deps = { run: undefined as unknown as PluginDeps['run'] }
+    const s = await start({ run: (argv, env, ms) => deps.run(argv, env, ms) }, threads)
     deps.run = fake(s.claudeDir, calls, over)
     marketplace(s.claudeDir, 'market', 'notes', { hooks: { Stop: entry } })
     return { ...s, calls, deps }
@@ -598,11 +577,8 @@ describe('one thread only', () => {
     expect(cards(x)).toHaveLength(1)
   })
 
-  test('the guards stay: nothing on a Talos distro, the approve-tool-calls warning, and the same plugin is not asked twice', async () => {
+  test('the guards stay: the approve-tool-calls warning, and the same plugin is not asked twice', async () => {
     const r = await ask()
-    r.deps.rooted = true
-    expect(await r.svc.request('notes', 'market', { thread: 'trip' })).toEqual({ ok: false, text: W.rooted })
-    r.deps.rooted = false
     marketplace(r.claudeDir, 'market', 'approver', { hooks: { PreToolUse: entry } })
     expect(await r.svc.request('approver', 'market', { thread: 'trip' })).toMatchObject({ ok: true })
     expect(await r.svc.request('approver', 'market', { thread: 'trip' })).toEqual({

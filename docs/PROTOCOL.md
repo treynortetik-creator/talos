@@ -97,6 +97,21 @@ new `up_to_seq`. `thread.unread{thread_id}` (app to relay, not signed, like `thr
   newest seq from the last `ready` (`serverSeq`) when the device has not caught up (`lastSeq` 0), because the read mark only
   rises and a mark at 0 would leave the unread in place.
 
+### Done with a "Needs you" (`thread.done`)
+
+A `needs_you` the agent sets with `set_status` lists the thread under Needs you on Home. The relay sets it to `idle` and sends
+that `status` to every device when the owner answers:
+
+- **An owner message** the relay accepts in that thread, from the app or as a reply from a notification. The order the relay
+  took the two frames in decides, not the Mac's `since`: a `needs_you` that comes after the message stays, and a message sent
+  again under the same id (its ack was lost) clears nothing.
+- **Mark done** on the Home row: `thread.done{thread_id, since}` (app to relay, not signed, like `thread.read`). `since` is the
+  one of the status on that row; when the thread's status is no longer that one, nothing changes. Offline, the app takes
+  the row off its own screen and sends the frame at the next `ready`.
+
+A wait of the session itself (a sign-in, a usage limit, a start held at a prompt) is in `workers.status`, not in `status`. Neither
+of these touches it: it ends when its cause ends.
+
 ### Not delivered (`receipt.state = 'not_delivered'`, D38)
 
 A message, card decision or settings change waits in the relay's outbox until the Mac takes it, and is dropped
@@ -142,8 +157,9 @@ with its stored frame when it is 7 days old. Just before that sweep the relay re
 ## Answer choices on an agent message (`Message.choices`)
 
 An agent text message may carry `choices`: 1 to 4 short answers (each one clean line of 1 to 80 characters, no repeats) for a
-question the text ends in. The app shows them as buttons, plus Other, under the newest message only; a tap sends the choice as
-the owner's own text message with `reply_to` set to the agent message. The field is optional and read with a catch, so a value
+question the text ends in. The app shows them as buttons, plus Other, under each question at the end of the thread that
+has no answer yet (`answerableChoicesIds` in `apps/web/src/features/threads/ChoiceButtons.tsx`); a tap sends the choice as the
+owner's own text message with `reply_to` set to the agent message. The field is optional and read with a catch, so a value
 that breaks a rule reads as absent, and an older app shows the text alone. On a row that is not an agent text message the field
 also reads as absent. The agent sets it through `reply`'s `choices` argument; nothing else in the bridge acts on it.
 
@@ -200,7 +216,9 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
   and `body` may only be an `approve`. The grant must be in force, as for any `native.act`.
 - **Accepted when** the certificate verifies under a pinned, unrevoked device key (relay: it is also the one held), the
   signature, card id, `payload_hash` and `shown` hash match a pending card, and the action id is new. Risk, kind and whether
-  the notification showed the card whole are not limits. `actCertAppOnly` lists the cards refused with `open_in_app`.
+  the notification showed the card whole are not limits. `actCertAppOnly` lists the cards refused with `open_in_app`,
+  among them any card with words taken out as a link code. The words come from one function on every side, `cardWords`
+  (`card-words.ts`); a side with an older rule gets another hash and its tap is refused with `card_hash_mismatch`.
   Refusals of the certificate itself: `bad_cert`, `cert_mismatch`; a certificate the relay does not hold is
   `bad_signature`; a Mac without the feature is `409 mac_update_needed`.
 - **Without `cert`** nothing changed: low risk, whole card, `approve_low` scope.
@@ -217,15 +235,17 @@ Code: `packages/protocol/src/act-device.ts` and `push-rich.ts`; vectors `package
   its card's tag; without it the browser would replace the unseen first banner silently). The "already reminded" flag is `core_state.card_reminded:<card id>`, so a
   relay restart repeats nothing. Sent by `core/card-reminder.ts`, not by the hub.
 - **`session_waiting`.** A thread's session, or Main's own (`workers.status` `main_needs_you`, from the Mac app's
-  `main-restart-check.json` while it is fresh; its push opens the default thread and a pending card there covers it; the
+  `main-restart-check.json` while it is fresh; its push opens the default thread; the
   Mac writes `resets_at` for Main's usage limit too, so it gets the same soon-reset skip and shorter life), that
   has waited on the owner (a dialog at the Mac, a usage limit, sign-in: `workers.status` `needs_you`) for 10 minutes (`SESSION_WAIT_PUSH_MS`) gets one push, "A session in {thread} is waiting on
   you", that opens the thread. Several that come due in the same look are one push, "{n} sessions are waiting on you", opening
   Home. Once per wait: `core_state.session_waited:<thread>:<since>`, so a relay restart repeats nothing and a new wait is a new
-  notice. Not while the Mac's supervisor is not reporting, not for a thread with a pending card (the card already pushed), not
+  notice. Not while the Mac's supervisor is not reporting, not for a thread with an open card made since the wait began (or up to 30 seconds before; 11 minutes for the card of a question on Main's own screen, which the Mac calls a wait only after ten) that the owner was told of (its own push was accepted, by a phone if there is one; or the quiet window's summary counted it, or is about to), not
   for a usage limit that resets within 10 minutes, not for a thread set to "off". A needs-you push for per-thread rules; the
   master switch and the quiet window apply, and a push held back is retried while the wait lasts (it is not counted in the
-  quiet summary). Every service refusing it is retried after 1, 2, 4 and 8 minutes, five sends in all. Fixed text only; the
+  quiet summary). Every service, or every phone, refusing it is retried after 1, 2, 4 and 8 minutes, then hourly while the wait lasts. The push
+  services keep it 12 hours for a phone without signal (a usage limit's at most until it resets); a push for several sessions has no
+  tag, because the next one tells of other sessions and must not replace it. Fixed text only; the
   web push carries `renotify` (it shares its thread's tag with the reply banner before it). Its kind is `card` with no card
   id: high urgency, time-sensitive on iPhone, and the Open category only. Sent by
   `core/session-wait.ts`.

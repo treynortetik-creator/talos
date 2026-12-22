@@ -23,6 +23,8 @@ export function readFixtures({ env, ulid, msgId, mdId, owner, SHA }: FixtureHelp
     card_id: `c_${ulid(153)}`,
     code: `talos-link:relay.example.com/cn_${ulid(154).slice(0, 22).toLowerCase()}/${'A'.repeat(43)}`,
   }
+  // thread.done (frames-thread-done.ts): the `since` of the needs_you it was made on
+  unsigned['thread.done'] = { ...env('thread.done', 38), thread_id: 'general', since: '2026-10-28T15:32:10.120Z' }
   // nyx.connect / nyx.callback (frames-nyx.ts): a made-up state, issuer and code
   unsigned['nyx.connect'] = {
     ...env('nyx.connect', 420),

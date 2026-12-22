@@ -80,10 +80,24 @@ export function listInbox(rt: HooksRuntime, tab: 'priority' | 'other', state?: '
 type Who = 'app' | 'bridge'
 
 /** Applies an `inbox.update` and tells every app. The app may change state, snooze and priority; the agent also the summary and card. */
-export async function applyInboxUpdate(rt: HooksRuntime, f: FrameOf<'inbox.update'>, who: Who): Promise<boolean> {
+export async function applyInboxUpdate(
+  rt: HooksRuntime,
+  f: FrameOf<'inbox.update'>,
+  who: Who,
+): Promise<boolean | { skipped: Record<string, unknown> }> {
   const { db, bus } = rt.services
   const row = db.prepare('select * from hooks_events where event_id = ?').get(f.event_id) as EventRow | undefined
   if (!row) return false
+  // A change that waits on a state (a read on open) is dropped once another device has moved the item on. The caller gets the
+  // row's current state to tell the sender; nothing is written or broadcast.
+  if (f.if_state && row.state !== f.if_state)
+    return {
+      skipped: frame(rt, 'inbox.update', {
+        event_id: f.event_id,
+        state: row.state,
+        ...(row.state === 'snoozed' && row.snooze_until ? { snooze_until: row.snooze_until } : {}),
+      }),
+    }
   const sets: string[] = []
   const args: unknown[] = []
   const out: Record<string, unknown> = { event_id: f.event_id }

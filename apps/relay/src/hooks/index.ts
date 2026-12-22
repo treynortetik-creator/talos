@@ -186,9 +186,13 @@ export function register(services: RelayServices): void {
     services.log.error({ err: err instanceof Error ? err.name : 'error' }, 'inbox.update failed')
   // Returned, not detached: the hub acks the app only after this write, and a throw here becomes a retryable error.
   // A change that applied to nothing (the item is gone, a snooze already past) is refused for good, so it is never acked as done.
-  services.bus.onAppFrame('inbox.update', async (f) => {
-    if (!(await applyInboxUpdate(rt, f, 'app')))
-      throw new FrameRejected('bad_frame', 'That inbox change did not apply.')
+  services.bus.onAppFrame('inbox.update', async (f, ctx) => {
+    const r = await applyInboxUpdate(rt, f, 'app')
+    if (r === false) throw new FrameRejected('bad_frame', 'That inbox change did not apply.')
+    if (r !== true) {
+      ctx.reply(r.skipped) // before the ack: the sender's row goes to what the relay holds
+      ctx.skipStore()
+    }
   })
   services.bus.onBridgeFrame('inbox.update', (f) => void applyInboxUpdate(rt, f, 'bridge').catch(failed))
   // Any ack from the Mac means it has the frame (delivered or consumed).

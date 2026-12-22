@@ -23,6 +23,7 @@ import { copyText } from '../cards/util.ts'
 import { useMediaQuery } from '../settings/useMedia.ts'
 import { useDetailPanel } from '../threads/DetailPanel.tsx'
 import { useAgentName } from '../threads/useThreads.ts'
+import { bothTimes, nextFire } from './clocks.ts'
 import { PROMPT_PREVIEW_LINES, RECENT_RUNS } from './constants.ts'
 import { HeartbeatDetailBody, HeartbeatStatus } from './heartbeat/HeartbeatDetail.tsx'
 import { isHeartbeat } from './heartbeat/logic.ts'
@@ -188,9 +189,12 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
   const tooLong = detail.prompt_truncated
   const canWrite = t.macOnline
   const held = s.today === 'held' || s.changed_outside
+  const nextShown = !held && !s.paused && detail.next_runs.length > 0
+  // `when_text` is on the Mac's clock: with no "Next:" line under it to say so, this one does
+  const clocks = nextShown || !health ? null : bothTimes(nextFire(s.when, t.now, t.tz), t.tz, t.hereTz)
   const window = s.catchup_min >= 60 ? `${Math.round((s.catchup_min / 60) * 10) / 10} h` : `${s.catchup_min} min`
 
-  const ask = useMemo(() => (health ? runNowAsk(s, health, t.now) : null), [s, health, t.now])
+  const ask = useMemo(() => (health ? runNowAsk(s, health, t.now, t.hereTz) : null), [s, health, t.now, t.hereTz])
   const run = async (where: 'default' | 'session') => {
     setBusy(true)
     try {
@@ -335,14 +339,19 @@ function Detail({ s, embedded = false }: { s: ScheduleT; embedded?: boolean }) {
 
         <Section title="When">
           <p className="m-0 text-md">{s.when_text}</p>
+          {clocks ? (
+            <p className="m-0 text-sm text-text-2" data-testid="clock-note">
+              {clocks}
+            </p>
+          ) : null}
           {held ? (
             <p className="m-0 text-sm text-text-2">Paused until you review the change.</p>
           ) : s.paused ? (
             <p className="m-0 text-sm text-text-2">Paused. Resume to run it again.</p>
-          ) : detail.next_runs.length > 0 ? (
+          ) : nextShown ? (
             <ul className="m-0 list-none space-y-0.5 p-0 text-sm text-text-2" aria-label="Next runs">
               {detail.next_runs.map((n) => (
-                <li key={n}>Next: {t.when(n)}</li>
+                <li key={n}>Next: {t.whenBoth(n)}</li>
               ))}
             </ul>
           ) : null}

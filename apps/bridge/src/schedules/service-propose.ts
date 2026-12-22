@@ -16,6 +16,7 @@ import { say } from '../owner-words.ts'
 import { handoffSince } from '../worker/handoff.ts'
 import type { ClosedAdapter } from './closed-adapter.ts'
 import { proposerKey } from './kv-prune.ts'
+import { resolveWhen, whenNote, whenOf } from './once-when.ts'
 import type { ScheduleService } from './service.ts'
 import {
   fail,
@@ -42,7 +43,10 @@ export function toolPropose(
       return fail(
         "The relay doesn't support Schedules yet. Ask the owner to update the relay first; nothing was proposed.",
       )
-    const snap = this.lastGood ?? (await this.safeSnapshot())
+    // A new time is read in the scheduler's zone, which follows the Mac: ask for it now, not as it was up to a minute ago.
+    const newTime = args.when !== undefined && args.op !== 'delete'
+    if (newTime) this.chronos()?.invalidate()
+    const snap = (newTime ? null : this.lastGood) ?? (await this.safeSnapshot())
     if (!this.managed(snap))
       return fail(
         say({
@@ -72,7 +76,14 @@ export function toolPropose(
       return fail(
         `There are already ${MAX_PENDING_SCHEDULE_CARDS} schedule cards waiting for the owner. Wait for them.`,
       )
-    const built = await this.changeFromArgs(args, scope)
+    const zone = snap.health.tz
+    const timed = resolveWhen(newTime ? args.when : undefined, {
+      now,
+      zone,
+      settingsZone: this.ctx.config.config.timezone,
+    })
+    if (!timed.ok) return fail(timed.error)
+    const built = await this.changeFromArgs(newTime ? { ...args, when: timed.when } : args, scope)
     if (!built.ok) return fail(built.error)
     if (changeNeedsSchedulesV2(built.change) && !this.relaySupportsV2())
       return fail(
@@ -85,11 +96,19 @@ export function toolPropose(
       origin,
       clientRef: null,
       reason: built.reason,
+      ...(newTime ? { zone } : {}),
       ...(scope ? { sessionName: threadRef(this.ctx, scope.thread).name } : {}),
       ...(built.supersedes ? { supersedes: built.supersedes } : {}),
     })
     if (!minted.ok) return fail(minted.error)
     recent.push(now)
+    const when = whenOf(built.change)
+    const c = built.change
+    const on =
+      c.op === 'create'
+        ? c.draft.enabled
+        : c.op === 'update' && (c.set.enabled ?? snap.schedules.find((s) => s.id === c.id)?.enabled ?? true)
+    const told = when ? `${whenNote(when, now, zone, on)}\n` : ''
     // who proposed it, kept beside the card: supersede, the pending count and the apply-time check read it
     this.ctx.store.kvSet(proposerKey(minted.card.id), scope?.thread ?? MAIN_PROPOSER)
     // "Always allow schedule changes": the owner's standing yes is applied as his tap would be, with no card shown
@@ -102,10 +121,10 @@ export function toolPropose(
     )
     if (passed)
       return yes(
-        `card ${minted.card.id} approved without a card (the owner always allows schedule changes); it is being saved`,
+        `${told}card ${minted.card.id} approved without a card (the owner always allows schedule changes); it is being saved`,
       )
     await this.publishCard(minted.card)
-    return yes(`card ${minted.card.id} pending, expires ${minted.card.expires_at}`)
+    return yes(`${told}card ${minted.card.id} pending, expires ${minted.card.expires_at}`)
   })
 }
 
@@ -257,5 +276,14 @@ export async function baseOf(
 ): Promise<{ base: ScheduleCardBase; detail: ScheduleDetailT } | null> {
   const x = await this.adapter.detail(id, null)
   if (!x) return null
-  return { base: { schedule: x.detail.schedule, prompt: x.detail.prompt, guard: x.detail.guard }, detail: x.detail }
+  return {
+    base: {
+      schedule: x.detail.schedule,
+      prompt: x.detail.prompt,
+      guard: x.detail.guard,
+      // Chronos trimmed a prompt over 64 KiB: the card must say the end is not shown (#1763)
+      ...(x.detail.prompt_truncated ? { prompt_truncated: true } : {}),
+    },
+    detail: x.detail,
+  }
 }

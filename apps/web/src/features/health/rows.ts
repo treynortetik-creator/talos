@@ -49,7 +49,7 @@ export function typingRows(
             id: `typing:${i.thread_id}`,
             label: nameOf(i.thread_id),
             tone: 'warn',
-            detail: `Talos can't send it messages · ${i.deaf.minutes} min · ${i.deaf.refusals_1h} ${i.deaf.refusals_1h === 1 ? 'try' : 'tries'} refused this hour. If it stays that way, its messages wait, and you can ask Main to take them.`,
+            detail: `Talos can't send it messages · ${i.deaf.minutes} min · ${i.deaf.refusals_1h} ${i.deaf.refusals_1h === 1 ? 'try' : 'tries'} refused this hour. Restarting it usually fixes this and keeps the conversation. Restart is in the thread’s settings, under "Its own agent". If it stays that way, its messages wait, and you can ask Main to take them.`,
           },
         ]
       : [],
@@ -58,7 +58,7 @@ export function typingRows(
 
 export function healthRows(
   s: HealthStatusT,
-  extra: { scheduler: { state: string | null } | undefined; host?: Host | null },
+  extra: { scheduler: { state: string | null } | undefined; host?: Host | null; agentAway?: boolean },
 ): HealthRow[] {
   // the Mac's words (the default) or another host's (lib/hostWords.ts)
   const host = extra.host === undefined ? 'mac' : extra.host
@@ -66,17 +66,16 @@ export function healthRows(
     ? macHealthRows(s, extra)
     : macHealthRows(s, extra).map((r) => ({
         ...r,
-        label:
-          r.id === 'bridge'
-            ? `Talos on your ${host === 'windows' ? 'PC' : 'computer'}`
-            : r.id === 'disk'
-              ? `${computerLabel(host)} disk`
-              : r.label,
+        label: r.id === 'bridge' ? 'Talos on your computer' : r.id === 'disk' ? `${computerLabel(host)} disk` : r.label,
         detail: placeWords(r.detail, host),
       }))
 }
 
-function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | null } | undefined }): HealthRow[] {
+/** `agentAway`: the Mac is on and only the agent is disconnected (agentAway.tsx), so no row calls the Mac offline. */
+function macHealthRows(
+  s: HealthStatusT,
+  extra: { scheduler: { state: string | null } | undefined; agentAway?: boolean },
+): HealthRow[] {
   const now = Date.parse(s.at)
   const rows: HealthRow[] = []
 
@@ -100,7 +99,9 @@ function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | n
       id: 'bridge',
       label: 'Talos on your Mac',
       tone: red ? 'bad' : 'warn',
-      detail: since ? `offline since ${timeLabel(since, now)}` : 'not connected yet',
+      detail: since
+        ? `${extra.agentAway ? 'agent disconnected' : 'offline'} since ${timeLabel(since, now)}`
+        : 'not connected yet',
     })
   }
 
@@ -121,7 +122,12 @@ function macHealthRows(s: HealthStatusT, extra: { scheduler: { state: string | n
       rows.push({ id: 'mod', label: 'Talos mod', tone: 'idle', detail: 'Not installed' })
       break
     default:
-      rows.push({ id: 'mod', label: 'Talos mod', tone: 'idle', detail: 'Unknown while your Mac is offline' })
+      rows.push({
+        id: 'mod',
+        label: 'Talos mod',
+        tone: 'idle',
+        detail: extra.agentAway ? 'Unknown while the agent is disconnected' : 'Unknown while your Mac is offline',
+      })
   }
 
   // Mac disk: only from a live bridge that reports it (an older bridge sends nothing, and an offline Mac's last number is
@@ -200,12 +206,7 @@ const VOICE_ENGINE_WORDS: Record<string, string> = {
 /** The two things the Mac's beat can say that are not a problem with a row. */
 export function healthNotes(s: HealthStatusT, host: Host | null = 'mac'): string[] {
   const out: string[] = []
-  if (s.beat?.tts === false)
-    out.push(
-      host === 'windows'
-        ? "Spoken replies aren't set up on a Windows PC yet." // Titan: no voice command on the PC (a gap)
-        : placeWords('Voice replies need a TTS command on your Mac', host),
-    )
+  if (s.beat?.tts === false) out.push(placeWords('Voice replies need a TTS command on your Mac', host))
   if (s.beat?.sqlite?.fts5 === false) out.push(placeWords("Search is off: this Mac's SQLite has no FTS5", host))
   return out
 }

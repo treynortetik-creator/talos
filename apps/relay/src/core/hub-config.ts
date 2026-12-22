@@ -9,7 +9,9 @@ import {
   type FrameOf,
   RECOVER_NEEDS_MAC_TEXT,
 } from '@talos-app/protocol'
+import { sessionActive, sessionPinned } from '../auth/contract.ts'
 import { checkWebhookUrl } from './bug-reports.ts'
+import type { HelperRestart } from './helper-restart.ts'
 import type { AppConn, Hub, HubDeps } from './hub.ts'
 import type { StoredFrame } from './store.ts'
 import { mkFrame } from './util.ts'
@@ -17,6 +19,7 @@ import { mkFrame } from './util.ts'
 /** What the config handlers use of Hub, and nothing else. Hub builds it in its constructor. */
 export type ConfigCtx = {
   d: HubDeps
+  helperRestart: HelperRestart
   ownerDeviceOk(a: AppConn, deviceId: string, frameId: string): boolean
   acceptOwner(
     a: AppConn,
@@ -67,7 +70,8 @@ export const configFrames = {
   /**
    * The `agent.recover` frame (restart, stop or start Main). Queued once for the Mac, like a session control. Any other action,
    * including `restore_last_good` from an old app, is refused in words and never queued: restoring is done at the Mac.
-   * A token an old app sends is never spent and never forwarded.
+   * A token an old app sends is never spent and never forwarded. With the bridge down, a restart (only that) is held a few seconds
+   * for the Mac's helper, when one is listening (helper-restart.ts).
    */
   async onAgentRecover(
     this: ConfigCtx,
@@ -81,8 +85,23 @@ export const configFrames = {
     if (store.seen(seenKey) !== undefined) return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
     if (!AgentRecoverAction.safeParse(frame.action).success)
       return this.appError(a, 'bad_frame', RECOVER_NEEDS_MAC_TEXT, frame.id)
-    if (!this.bridgeOnline()) return this.appError(a, 'mac_offline', 'your Mac is offline', frame.id)
     const { stepup_token: _drop, ...clean } = raw
+    if (!this.bridgeOnline()) {
+      const helper = this.helperRestart
+      if (frame.action !== 'restart' || !helper.listening())
+        return this.appError(a, 'mac_offline', 'your Mac is offline', frame.id)
+      if (helper.busy())
+        return this.appError(
+          a,
+          'rate_limited',
+          'A restart is already under way. Give it 2 minutes, then try again.',
+          frame.id,
+        )
+      const { session } = a
+      helper.hold(clean, frame.control_id, () => sessionActive(session) && sessionPinned(session))
+      store.rememberSeen(seenKey)
+      return this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id }))
+    }
     // The id is marked seen and the frame queued in ONE transaction: a failed write leaves the id unseen, and two copies
     // at once cannot both pass (nothing awaits between the check and the commit).
     class Refused extends Error {}

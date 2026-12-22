@@ -125,6 +125,8 @@ export class ThreadOffers {
   /** The takes (by their stamp) whose "Main is taking it, as you asked" is already said. */
   /** Shared with the router's start (resume), so a take is told "as you asked" once per start, whichever path repeats its messages. */
   readonly noticed = new Set<number>()
+  /** Takes being handed to Main right now: their offer row is kept, as it may be the only record of the take (`sweep`). */
+  private readonly handing = new Set<string>()
   /** The first look of this start has looked for takes whose hand-over row was never written. */
   private recovered = false
   private readonly failedTakes = new Map<string, { tries: number; next: number; given?: boolean }>()
@@ -222,7 +224,13 @@ export class ThreadOffers {
       if (by === 'main') {
         // main has it and its hand-over is finished (a row still there is the next start's to repeat)
         // (one whose hand-over failed before its row was written is still the owner's to be repeated: retryTakes writes the row again)
-        if (!store.hasMainHandover(o.message_id) && !this.failedTakes.has(o.message_id)) store.dropOffer(o.message_id)
+        // (nor one whose hand-over is still running with no row: dropping the offer would lose the message if the bridge stopped now)
+        if (
+          !store.hasMainHandover(o.message_id) &&
+          !this.failedTakes.has(o.message_id) &&
+          !this.handing.has(o.message_id)
+        )
+          store.dropOffer(o.message_id)
         continue
       }
       if (
@@ -231,7 +239,7 @@ export class ThreadOffers {
         now - o.offered_at >= CARD_TAP_LIMIT_MS
       ) {
         // never to the session after a day: claimed as settled (it can no longer be read), its card ends as "nothing ran"
-        if (store.supersede(o.message_id, o.thread_id, now)) {
+        if (store.supersede(o.message_id, o.thread_id, now, 'too_old')) {
           store.dropOffer(o.message_id)
           if (route.notification.meta.card_id) this.d.cardUndelivered(route.notification.meta.card_id)
           if (o.card_id) void this.endPending(o.card_id, false, W.RESULT.tooOld, true)
@@ -306,16 +314,18 @@ export class ThreadOffers {
       }
       out.taken.push(id)
       const stamp = offer.taken_at ?? 0
+      this.handing.add(id) // no look can run between the claim and this: both are in one synchronous step
       try {
         await this.d.handOver(row, offer.reason, !this.noticed.has(stamp))
         this.noticed.add(stamp)
       } catch (e) {
-        if (isStopping(e)) throw e // a stop is finished by the next start, as ever
+        if (isStopping(e)) throw e // a stop is finished by the next start, as ever (`handing` keeps the offer for it)
         const undelivered = this.noteFailedTake(id, e as Error)
         if (undelivered) out.failed.push(id)
         else this.noticed.add(stamp) // it got there, only what came after failed
         if (undelivered === 'new') failed++
       }
+      this.handing.delete(id)
     }
     // one plain line for the whole take, once: the retries below say nothing more
     if (failed > 0) this.sayTakeFailed(stamped[0] as string, failed)
@@ -471,23 +481,22 @@ export class ThreadOffers {
         // a message whose take already began (from the thread's line) is Main's now: neither kept nor dropped, and the card says so
         const begun = p.ids.filter((id) => store.offer(id)?.taken_at != null || store.claimedBy(id) === 'main')
         const rest = p.ids.filter((id) => !begun.includes(id))
+        const live = rest.filter((id) => this.stillParked(id))
         if (act === 'keep') store.markKept(rest, this.ctx.clock.now())
         else for (const id of rest) this.dropOne(id)
         if (begun.length) return await this.end(row, true, W.RESULT.alreadyTaking(begun.length))
-        return await this.end(row, true, act === 'keep' ? W.RESULT.keep(name) : W.RESULT.dropped)
+        if (act === 'keep' && live.length) return await this.end(row, true, W.RESULT.keep(name))
+        // a message that had left the card before the tap (sent again, moved to another thread, read) was neither kept nor dropped
+        const parts = this.outcomes(p)
+        const did = act === 'drop' && parts.some((o) => o.what === 'dropped')
+        return await this.end(row, did, W.outcome(parts), !did)
       }
       const r = await this.take(p.ids)
       const sent = r.taken.length - r.failed.length
       if (r.failed.length && sent === 0) return await this.end(row, false, W.RESULT.notYet(r.failed.length))
-      if (r.taken.length) {
-        return await this.end(
-          row,
-          true,
-          r.answered.length ? W.RESULT.mixed(r.taken.length, name) : W.RESULT.taking(r.taken.length),
-        )
-      }
-      if (r.answered.length) return await this.end(row, true, W.RESULT.answered(name))
-      return await this.end(row, false, W.RESULT.gone, true)
+      const parts = this.outcomes(p)
+      const did = parts.some((o) => o.what === 'taken') || allHandled(parts)
+      return await this.end(row, did, W.outcome(parts), !did)
     } finally {
       this.handling.delete(row.id)
     }
@@ -499,7 +508,7 @@ export class ThreadOffers {
     const route = store.route(id)
     const offer = store.offer(id)
     if (!route || !offer || offer.taken_at !== null) return
-    if (!store.supersede(id, route.thread_id, this.ctx.clock.now())) return // the session read it first
+    if (!store.supersede(id, route.thread_id, this.ctx.clock.now(), 'dropped')) return // the session read it first
     store.dropOffer(id)
     if (route.notification.meta.kind === 'card_action' && route.notification.meta.card_id)
       this.d.cardUndelivered(route.notification.meta.card_id)
@@ -563,8 +572,9 @@ export class ThreadOffers {
         if (g.ids.some((id) => store.offer(id)?.card_id !== match.id)) store.setOfferCard(g.ids, match.id)
         continue
       }
-      // every message of it was decided as Keep waiting: no card until another one parks
-      if (g.ids.every((id) => store.offer(id)?.kept_at != null)) continue
+      // every message of it was decided as Keep waiting: no card until another one parks. Not where waiting can never work: however the row came
+      // to be kept (an older version left some so), the owner is offered Main or Drop it, and the new card forgets the old Keep waiting
+      if (!W.waitingCannotWork(g.reason) && g.ids.every((id) => store.offer(id)?.kept_at != null)) continue
       const made = await this.make(g)
       if (!made) {
         missing = true
@@ -576,18 +586,50 @@ export class ThreadOffers {
     if (!missing) for (const c of pending) if (!used.has(c.id)) await this.retire(c)
   }
 
-  /** An older card of a changed set: its messages are all gone (answered, taken, dropped) and it ends with the words; else a newer card replaces it. */
-  private async retire(c: LedgerRow): Promise<void> {
+  /** Parked and nobody's yet: the card's tap can still act on it. */
+  private stillParked(id: string): boolean {
     const { store } = this.d
+    return store.offer(id) !== undefined && store.claimedBy(id) === undefined
+  }
+
+  /**
+   * What became of each message of a card, counted, in the order the words name them. The claim alone does not say "answered": a message
+   * retired for a copy (Retry), dropped or too old is claimed as its session's own too (store.supersede). And a message with no offer row
+   * may still be waiting: it moved to its thread's new lead (store.rekey), which its route names.
+   */
+  private outcomes(p: Pick<Payload, 'ids'>): W.Outcome[] {
+    const { store } = this.d
+    const found = new Map<string, W.Outcome>()
+    const add = (o: W.Outcome) => {
+      const key = 'name' in o ? `${o.what}:${o.name}` : o.what
+      const had = found.get(key)
+      if (had) had.n++
+      else found.set(key, o)
+    }
+    const nameOf = (thread: string) => threadRef(this.ctx, thread).name
+    for (const id of p.ids) {
+      const by = store.claimedBy(id)
+      const route = store.route(id)
+      if (by === 'main') add({ what: 'taken', n: 1 })
+      else if (by !== undefined) {
+        const retired = store.retiredAs(id)
+        if (retired) add({ what: retired, n: 1 })
+        else add({ what: 'answered', n: 1, name: nameOf(by.slice('worker:'.length)) })
+      } else if (route) add({ what: 'waiting', n: 1, name: nameOf(route.thread_id) })
+      else add({ what: 'gone', n: 1 })
+    }
+    const order: W.Outcome['what'][] = ['taken', 'answered', 'resent', 'waiting', 'dropped', 'too_old', 'gone']
+    return [...found.values()].sort((a, b) => order.indexOf(a.what) - order.indexOf(b.what))
+  }
+
+  /** An older card of a changed set: its messages have all left it (answered, taken, sent again, moved, dropped) and it ends with the words; else a newer card replaces it. */
+  private async retire(c: LedgerRow): Promise<void> {
     const p = payloadOf(c.binding)
-    const live = (p?.ids ?? []).filter((id) => store.offer(id) !== undefined && store.claimedBy(id) === undefined)
-    if (live.length > 0) return void (await this.supersedeCard(c.id))
-    const answered = (p?.ids ?? []).some((id) => store.claimedBy(id)?.startsWith('worker:'))
-    // the owner took them from the thread's line instead: the card says so, not "no longer waiting"
-    const taken = (p?.ids ?? []).filter((id) => store.claimedBy(id) === 'main').length
-    const name = threadRef(this.ctx, p?.lead ?? c.thread_id).name
-    if (taken > 0 && !answered) return void (await this.endPending(c.id, true, W.RESULT.taking(taken)))
-    await this.endPending(c.id, answered, answered ? W.RESULT.answered(name) : W.RESULT.gone, !answered)
+    if (p?.ids.some((id) => this.stillParked(id))) return void (await this.supersedeCard(c.id))
+    const parts = p ? this.outcomes(p) : []
+    // the app shows a done card as "Changed" and hides the words: only for a card with nothing left to say about an unread message
+    const done = allHandled(parts)
+    await this.endPending(c.id, done, W.outcome(parts), !done)
   }
 
   private fields(g: Group): CardT['fields'] {
@@ -623,7 +665,7 @@ export class ThreadOffers {
       title: W.title(name, g.reason, g.cardTap),
       summary: W.SUMMARY(g.ids.length, g.cardTap),
       destination: [{ label: 'Thread', value: clipUnits(name, 80) }],
-      body: g.cardTap ? W.BODY.cardTap(name) : W.BODY.message(name, g.ids.length, canWait),
+      body: g.cardTap ? W.BODY.cardTap(name, g.reason) : W.BODY.message(name, g.ids.length, canWait, g.reason),
       body_format: 'plain' as const,
       fields: this.fields(g),
       attachments: [],
@@ -775,6 +817,11 @@ export class ThreadOffers {
       }
     }
   }
+}
+
+/** Every message of the card was read by a thread or is Main's: none was sent again, moved, dropped or lost. */
+function allHandled(parts: readonly W.Outcome[]): boolean {
+  return parts.length > 0 && parts.every((o) => o.what === 'taken' || o.what === 'answered')
 }
 
 /** A short digest of a list of message ids, in order: a changed list is a different hash. */

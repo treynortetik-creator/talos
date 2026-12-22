@@ -50,6 +50,9 @@ Degraded: when the semantic backend was tried and failed, or a rerank was wanted
 of the text output are a WARNING (and --json gets a `degraded` object with the reason). The exit code stays 0 and the keyword
 results still print. Not installed / no index is the opt-in state, not a failure.
 
+The index is as old as its last run, so a stored chunk is printed only while its note still says it. A hit whose note was deleted,
+emptied or moved somewhere that is not searched is dropped; for a note that was changed, a line of the note as it is now is shown.
+
 Dream-cycle preimage copies (memory/dream/<date>/preimage/) are never indexed and never returned.
 
 Single-writer caution: never fan this script out to parallel sub-agents. Gather with --batch in the main session
@@ -326,18 +329,25 @@ def _semantic_call(queries, k):
 
 
 def semantic_rank(hits):
-    """Unique source files in rank order from chunk hits, plus the winning chunk per file."""
-    seen, order, chunks = set(), [], {}
+    """Unique source files in rank order from chunk hits, plus per file the best chunk the note still holds. A hit whose file is
+    gone, blank or no longer searchable is dropped. A file with no such chunk left keeps its best score, with the heading and text
+    empty: the stored words are old and are never passed on."""
+    order, chunks = [], {}
+    searchable = set(corpus_files())
     for h in hits:
         p = h.get("path")
-        if not p or corpus.is_index_excluded(p):
+        full = os.path.join(ROOT, p) if p else ""
+        if full not in searchable or not text_of(full).strip():
             continue
-        full = os.path.join(ROOT, p)
-        if p not in seen:
-            seen.add(p)
+        if full not in chunks:
             order.append(full)
-            chunks[full] = {"heading": h.get("heading", ""), "score": h.get("score"),
-                          "text": (h.get("snippet") or "").strip()}
+        elif chunks[full]["text"]:
+            continue
+        raw, heading = h.get("snippet") or "", h.get("heading") or ""
+        if corpus.chunk_is_current(text_of(full), heading, raw, cut=len(raw) >= corpus.SNIPPET_CHARS):
+            chunks[full] = {"heading": heading, "score": h.get("score"), "text": raw.strip()}
+        elif full not in chunks:
+            chunks[full] = {"heading": "", "score": h.get("score"), "text": ""}
     return order, chunks
 
 
@@ -359,6 +369,17 @@ def snippet(path, query, n=140):
         if re.match(r"^(title|type|tags|created|updated|source|status|stale_after|---)", s):
             continue
         if len(s) > 15 and any(w in recall_rank.fold(s) for w in ws):
+            return s[:n]
+    return ""
+
+
+def first_line(path, n=140):
+    """The note's first line of prose as it is now (no frontmatter, heading or comment), or ""."""
+    text = text_of(path)
+    fm = front_of(text)
+    for line in (text.split(fm, 1)[1] if fm else text).splitlines():
+        s = line.strip()
+        if len(s) > 3 and not s.startswith(("#", "<!--", "---", "...")):
             return s[:n]
     return ""
 
@@ -709,6 +730,8 @@ def search_one(query, k, expand, sem_hits, sem_err, sem_state, rerank=False, lex
             row["file_altered"] = True       # the printed name is cleaned: it may no longer be a real file name
         if expand:
             row["link_menu"] = link_menu(f)
+        if ch and not ch["text"] and not row["snippet"]:     # the indexed text is gone from the note: show what is there now
+            row["snippet"] = defuse(first_line(f))
         if ch:
             row.update(heading=defuse_inline(ch["heading"]), chunk=defuse(ch["text"])[:400], chunk_score=ch["score"], line=line_of(f, ch["text"]))
         results.append(row)

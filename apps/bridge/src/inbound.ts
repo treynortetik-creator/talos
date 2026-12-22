@@ -27,6 +27,7 @@ import { backlogLanes, lanePlan, sessionLane } from './inbound-lanes.ts'
 import { messagesFrames } from './inbound-messages.ts'
 import { peerFrames } from './inbound-peer.ts'
 import { readsFrames } from './inbound-reads.ts'
+import { ReAsk } from './inbound-reask.ts'
 import { runsFrames } from './inbound-runs.ts'
 import { scheduleFrames } from './inbound-schedule.ts'
 import { CLOCK_OFF_MESSAGE, clockOffMessage, type Item, type Of, type OwnerCheck } from './inbound-shared.ts'
@@ -96,6 +97,17 @@ export class Inbound {
   /** The browser panel's signed frames (src/inbound-browser.ts): their own queue, in arrival order. */
   browserQueue: Promise<void> = Promise.resolve()
   inflight = new Set<string>()
+  /** Ids of peer frames held while peers-inbound.json could not be read, asked for again once it reads (inbound-peer.ts). */
+  readonly heldPeerFrames = new Set<string>()
+  /** True once the owner was told about the current spell of an unreadable peers-inbound.json. */
+  peerListTold = false
+  /** Consumable frames whose hand-over failed, asked for again by id (inbound-reask.ts). */
+  readonly reAsk = new ReAsk({
+    ctx: () => this.ctx,
+    consumable: (type) => CONSUMABLE.has(type),
+    held: (id) => this.heldPeerFrames.has(id),
+    inflight: (id) => this.inflight.has(id),
+  })
   /**
    * Ids of owner messages whose notification already reached the agent in this process, noted in the same synchronous step as
    * the hand-over (before any store write that can throw). If something after the hand-over fails, the frame stays unseen and
@@ -328,6 +340,7 @@ export class Inbound {
     const consumable = CONSUMABLE.has(frame.type)
     if (consumable || OTHER_DURABLE.has(frame.type)) {
       if (this.isSeen(frame.id)) {
+        this.reAsk.settle(frame.id)
         if (frame.type === 'session.control' || frame.type === 'thread.session.control')
           ctx.session.resend(frame.control_id) // the stored result, not a second run
         if (frame.type === 'agent.recover') resendAgentRecover(ctx, frame.control_id)
@@ -548,6 +561,7 @@ export class Inbound {
         error: (e as Error).message,
       })
       for (const it of all) this.inflight.delete(it.frame.id)
+      this.reAsk.ask(all)
     }
   }
 
@@ -588,6 +602,7 @@ export class Inbound {
     this.handedOver.delete(it.frame.id)
     for (const id of extraIds) this.handedOver.delete(id)
     this.inflight.delete(it.frame.id)
+    this.reAsk.settle(it.frame.id)
     if (CONSUMABLE.has(it.frame.type)) this.ack(it.frame.id, 'consumed')
     else if (OTHER_DURABLE.has(it.frame.type)) this.ack(it.frame.id, 'delivered')
   }

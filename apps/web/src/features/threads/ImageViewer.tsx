@@ -271,13 +271,17 @@ function ZoomStage({ att, onClose }: { att: AttachmentRefT; onClose: () => void 
           Getting this image from your Mac…
         </p>
       )}
-      {state === 'failed' && (
+      {(state === 'failed' || state === 'unopened') && (
         <div
           role="alert"
-          data-testid="viewer-failed"
+          data-testid={`viewer-${state}`}
           className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 px-6 text-center text-sm"
         >
-          <p>Couldn't load this image. Your Mac may be asleep, or the file is no longer there.</p>
+          <p>
+            {state === 'unopened'
+              ? "Couldn't open this image here. Try again, or open it on another device."
+              : "Couldn't load this image. Your Mac may be asleep, or the file is no longer there."}
+          </p>
           <button
             type="button"
             onClick={retry}

@@ -6,6 +6,7 @@ import { clearNativeGrant } from '../../lib/nativePush.ts'
 import type { Storage } from '../../lib/storage.ts'
 import { keepsUnsent, sharesStorage } from '../../lib/unsent.ts'
 import { resetAgentDraft } from '../agent-config/draftStore.ts'
+import { resetAnswerDrafts } from '../cards/answerDrafts.ts'
 import { resetEditDrafts } from '../cards/editDrafts.ts'
 import { resetComposer } from '../composer/composerStore.ts'
 import { forgetNativeChoices } from '../pwa/nativeChoice.ts'
@@ -81,7 +82,7 @@ export async function retryPendingWipe(storage: Storage): Promise<boolean> {
 
 /**
  * What only this tab holds in memory: playing audio, read-aloud asks, an unsaved Settings > Agent draft, unsent card
- * edits, and what the
+ * edits and card answers, and what the
  * composer kept: words of a send that failed, a prefill, dropped files, attachments. It runs on every session end, because
  * nothing else can reach it: no queue removal, Discard or sign-out in another tab empties a tab's memory, so anything left
  * could go out later under a different device key or after the owner signed out elsewhere. Each is tried even if another
@@ -96,6 +97,7 @@ function resetTabMemory(): void {
     resetSpeak,
     resetAgentDraft,
     resetEditDrafts,
+    resetAnswerDrafts,
     resetComposer,
     resetSearchEntries,
   ]) {

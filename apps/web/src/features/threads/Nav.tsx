@@ -17,8 +17,8 @@ import { TileGlyph } from '../../ui/TileGlyph.tsx'
 import { Wordmark } from '../../ui/Wordmark.tsx'
 import { BUG_LABEL, bugPlacement } from '../bugreport/BugButton.tsx'
 import { openBugReport } from '../bugreport/store.ts'
-import { useAwaitingOwner } from '../cards/useAwaitingOwner.ts'
 import { useMacMascotState } from '../health/useMacMascotState.ts'
+import { useNeedsYouCount as useHomeNeedsYouCount } from '../home/useHomeModel.ts'
 import { useSchedulesDot, useSchedulesSync } from '../schedules/sync.ts'
 import { ThreadManageList } from './manage/ThreadManageList.tsx'
 import { SUB_TOGGLE_PAD, SubThreadToggle } from './SubThreadToggle.tsx'
@@ -32,10 +32,8 @@ import { useAgentName, useVisibleThreads } from './useThreads.ts'
 /** The sidebar's Needs you and bottom icons: 15 % over the 20 px they were (the owner asked for them bigger); still inside the 28 px slot, so they line up with their labels as before. */
 export const NAV_ICON_PX = 23
 
-/** Same rule as Home's "Needs you" tab: an expired or unverifiable card never shows in the badge. */
-export function useNeedsYouCount(): number {
-  return useAwaitingOwner().length
-}
+/** Home's "Needs you" tab number, read from the same model (cards and waiting threads, local snoozes left out), so the two cannot disagree. */
+export const useNeedsYouCount = useHomeNeedsYouCount
 
 /** The `--danger` dot on the Schedules tab: scheduler stuck, a job failed in the last 24 h, or a job waiting with no session. */
 function SchedulesDot() {
@@ -50,11 +48,11 @@ function SchedulesDot() {
   )
 }
 
-/** Unread replies across every thread you can see: the badge on the Threads tab. An archived thread is not on any list, so it adds nothing. */
+/** Unread replies across every thread you can see: the badge on the Threads tab. An archived or deleted thread is not on any list, so it adds nothing. */
 export function useUnreadTotal(): number {
   return useTalos((s) => {
-    const archived = new Set(s.threads.filter((t) => t.archived).map((t) => t.id))
-    return Object.entries(s.unread).reduce((a, [id, n]) => a + (n > 0 && !archived.has(id) ? n : 0), 0)
+    const listed = new Set(s.threads.filter((t) => !t.archived).map((t) => t.id))
+    return Object.entries(s.unread).reduce((a, [id, n]) => a + (n > 0 && listed.has(id) ? n : 0), 0)
   })
 }
 

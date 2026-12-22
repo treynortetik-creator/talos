@@ -14,9 +14,11 @@ import {
   ThreadId,
   type ThreadStatusT,
   type WebToNativeT,
+  type WorkersStatusT,
 } from '@talos-app/protocol'
 import type { ClientState, TalosClient } from '../../lib/client.ts'
 import type { ConnectionMeta } from '../../lib/connectionMeta.ts'
+import { shownLinkAt } from '../../lib/linkShown.ts'
 import type { ShellBridge } from '../../lib/native/bridge.ts'
 import {
   heldReplies,
@@ -24,11 +26,12 @@ import {
   subscribeCompanionReplies,
   viewingThread,
 } from '../../lib/native/companionReplies.ts'
-import { freshStatus, freshStatuses } from '../../lib/threadStatus.ts'
+import { freshStatuses } from '../../lib/threadStatus.ts'
 import { useSession } from '../auth/session.ts'
 import { awaitsOwner } from '../cards/logic.ts'
 import { buildHome } from '../home/groups.ts'
 import { getSessionController } from '../session/store.ts'
+import { getThreadSessionsController } from '../thread-sessions/store.ts'
 
 export type CompanionFrame = Extract<WebToNativeT, { type: 'companion_state' }>
 type Row = CompanionFrame['rows'][number]
@@ -44,6 +47,8 @@ const MAX_COUNT = 99_999
 const count = (n: number): number => Math.max(0, Math.min(MAX_COUNT, Math.trunc(n)))
 
 export type CompanionInputs = {
+  /** The last `workers.status` (a thread's own session waiting on the owner), as Home reads it. */
+  workers?: WorkersStatusT | undefined
   state: Pick<
     ClientState,
     'connection' | 'presence' | 'config' | 'threads' | 'unread' | 'statuses' | 'cards' | 'inbox' | 'clockOffset'
@@ -61,6 +66,8 @@ export type CompanionInputs = {
   held?: Array<{ thread_id: string; seq: number }>
   /** The epoch of the companion's "on" the page last applied, or null. */
   repliesEpoch?: number | null
+  /** The link as the screen shows it (lib/linkShown.ts grace); the real state when absent. Session waits read this, so a short drop does not flash. */
+  shown?: { connection: ClientState['connection']; macOnline: boolean }
 }
 
 /** The frame signed out: zeros, no rows. A cached store must not leak counts or ids to the shell. */
@@ -99,7 +106,16 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
 
   // `buildHome` with an empty snooze map: the local card snooze is screen state and must not reach the pet.
   const home = buildHome(
-    { cards: s.cards, threads: s.threads, statuses: s.statuses, unread: s.unread, inbox: s.inbox },
+    {
+      cards: s.cards,
+      threads: s.threads,
+      statuses: s.statuses,
+      unread: s.unread,
+      inbox: s.inbox,
+      workers: i.workers,
+      connection: i.shown?.connection ?? s.connection,
+      presence: { ...s.presence, bridge_online: i.shown?.macOnline ?? s.presence.bridge_online },
+    },
     { nowMs: i.nowMs, cardNowMs, timeZone: s.config?.timezone ?? 'UTC', localSnoozed: new Map() },
   )
   const candidates: Array<{ thread_id: string; state: Row['state'] }> = []
@@ -110,15 +126,11 @@ export function buildCompanionFrame(i: CompanionInputs): CompanionFrame {
     }
   }
   take('needs_you', 'needs_you')
-  // A thread the agent marked `needs_you` with `set_status` (no card) shows the "Needs you" pill on its screen, but Home
-  // has no group for it. The pet must not sit Idle while the app says Needs you, so it is a needs-you row, counted once.
+  // A thread the agent marked `needs_you` with `set_status` (no card) shows the "Needs you" pill on its screen, and Home
+  // lists it under Needs you too (the row is deduped below); it is counted here once, with the threads that hold a card.
   const cardThreads = new Set(awaiting.map((c) => c.thread_id))
-  const flagged = s.threads.filter(
-    (t) =>
-      !t.archived &&
-      t.kind !== 'system' &&
-      freshStatus(ownValue(s.statuses, t.id), i.nowMs)?.state === 'needs_you' &&
-      !cardThreads.has(t.id),
+  const flagged = (home.groups.find((g) => g.id === 'needs_you')?.rows ?? []).flatMap((r) =>
+    r.kind === 'thread' ? [r.thread] : [],
   )
   for (const t of flagged) candidates.push({ thread_id: t.id, state: 'needs_you' })
   take('ready', 'ready')
@@ -232,6 +244,9 @@ export function startCompanionFeed(
   // would read false forever. The feed starts it and keeps the stop function.
   const ctl = getSessionController(client)
   const stopCtl = ctl.start()
+  // the same: a thread's own session waiting on the owner arrives in `workers.status`, which only a started store hears
+  const sessions = getThreadSessionsController(client)
+  const stopSessions = sessions.start()
 
   let lastReply: LastReply | null = null
   let lastKey = ''
@@ -246,16 +261,26 @@ export function startCompanionFeed(
   }
   let busy = modBusy()
 
+  // when a grace period ends the frame is rebuilt then, not on the next event; the timer stops with the feed
+  let graceTimer: ReturnType<typeof setTimeout> | null = null
+  let recheckMs: number | null = null
   const compute = (): CompanionFrame => {
+    const st = client.store.getState()
+    const at = now()
+    // the grace is kept by the wall clock, shared with the screens (a test's fixed `now` would disagree with it)
+    const link = shownLinkAt({ connection: st.connection, bridgeOnline: st.presence.bridge_online }, Date.now())
+    recheckMs = link.recheckMs
     const signedIn = useSession.getState().status === 'authed'
     if (!signedIn) lastReply = null // a reply from the last session must not outlive it
     return buildCompanionFrame({
-      state: client.store.getState(),
+      state: st,
+      shown: { connection: link.connection, macOnline: link.macOnline },
+      workers: sessions.store.getState().status,
       signedIn,
       busy: modBusy(),
       failed: meta ? Object.keys(meta.getState().failed).length : 0,
       lastReply,
-      nowMs: now(),
+      nowMs: at,
       viewing: viewingThread(),
       held: heldReplies(),
       repliesEpoch: repliesEpoch(),
@@ -268,6 +293,13 @@ export function startCompanionFeed(
       timer = null
     }
     const frame = compute()
+    if (graceTimer) clearTimeout(graceTimer)
+    graceTimer = null
+    if (recheckMs !== null)
+      graceTimer = setTimeout(() => {
+        graceTimer = null
+        flush()
+      }, recheckMs)
     const key = JSON.stringify(frame)
     if (!force && key === lastKey) return
     if (bridge.send(frame)) {
@@ -311,6 +343,7 @@ export function startCompanionFeed(
     useSession.subscribe(onSession),
     // The controller's own 5 s tick patches `now` and notifies every subscriber; only a change of what the feed reads from it
     // (a turn running, the mod online) is worth a recompute, or a hidden page rebuilds Home 12 times a minute for nothing.
+    sessions.store.subscribe(schedule), // a session's wait on the owner arrives here
     ctl.store.subscribe(() => {
       const b = modBusy()
       if (b !== busy) {
@@ -347,9 +380,12 @@ export function startCompanionFeed(
       stopped = true
       if (timer) clearTimeout(timer)
       timer = null
+      if (graceTimer) clearTimeout(graceTimer)
+      graceTimer = null
       clearInterval(tick)
       for (const off of offs) off()
       stopCtl()
+      stopSessions()
     },
     flush,
     get dropped() {

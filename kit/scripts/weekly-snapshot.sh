@@ -39,7 +39,11 @@ fi
 [ "$(cd "$(git rev-parse --show-toplevel)" && pwd -P)" = "$(pwd -P)" ] || { echo "snapshot: the git repository is not this agent folder ($(git rev-parse --show-toplevel)); refusing"; exit 1; }
 
 PATHS=""
-for p in memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings; do [ -d "$p" ] && [ ! -L "$p" ] && PATHS="$PATHS $p"; done
+for p in memory $([ "$WIKI_TOP" = memory ] || echo "$WIKI_TOP") .learnings; do
+  if [ -d "$p" ] && [ ! -L "$p" ]; then PATHS="$PATHS $p"
+  # a folder deleted from disk but still tracked by git: its deletion is a change to snapshot too
+  elif [ ! -e "$p" ] && [ ! -L "$p" ] && [ -n "$(git ls-files -- "$p" | head -1)" ]; then PATHS="$PATHS $p"; fi
+done
 if [ "${FIRST:-0}" = 1 ]; then for p in .claude CLAUDE.md; do [ -e "$p" ] && [ ! -L "$p" ] && PATHS="$PATHS $p"; done; fi
 [ -n "$PATHS" ] || { echo "snapshot: none of memory, wiki, .learnings exists; nothing to do"; exit 0; }
 

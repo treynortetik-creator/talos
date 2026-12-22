@@ -73,6 +73,8 @@ describe('through restartActorWiring: Main’s own launch environment first, the
       loginEnv: { current: () => o.cache },
       extras: () => undefined,
       pinnedKey: () => undefined,
+      closeBridge: async () => {},
+      reviveBridge: async () => {},
     })
     return (actor as unknown as { d: { inputs: () => Promise<{ claudeFound: boolean }> } }).d.inputs()
   }
@@ -114,6 +116,8 @@ describe('who takes agent-request.json (#1415)', () => {
       loginEnv: { current: () => null },
       extras: () => undefined,
       pinnedKey: () => undefined,
+      closeBridge: async () => {},
+      reviveBridge: async () => {},
     })
     writeAgentRequest(home, 'req1', Date.now() + 1000)
     await actor.tick()

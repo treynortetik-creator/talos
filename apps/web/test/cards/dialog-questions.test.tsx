@@ -1,9 +1,11 @@
 // The card of several questions at once (the agent's AskUserQuestion tabs): every question with its options and its Other box, and ONE signed answer
 // that carries a choice for each.
+
 import { type CardT, composeDialogCard, DIALOG_TABS_STOPPED_TEXT, type WorkerDialogT } from '@talos-app/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { DIALOG_TEXT_REFUSED } from '../../src/features/cards/DialogQuestions.tsx'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
 const NOW = Date.now()
@@ -42,7 +44,7 @@ const show = (c: CardT) => {
 const group = (header: string) => screen.getByRole('group', { name: new RegExp(`^${header}`) })
 // two options may read the same: the first of them
 const pick = (header: string, label: string) =>
-  fireEvent.click(within(group(header)).getAllByRole('radio', { name: label })[0] as HTMLElement)
+  fireEvent.click(armed(within(group(header)).getAllByRole('radio', { name: label })[0] as HTMLElement))
 const send = () => screen.getByRole('button', { name: 'Send your answers' }) as HTMLButtonElement
 
 describe('a card of several questions', () => {
@@ -69,7 +71,7 @@ describe('a card of several questions', () => {
     expect(send().disabled).toBe(true)
     pick('Shape', 'Round')
     expect(send().disabled).toBe(false)
-    await act(async () => void fireEvent.click(send()))
+    await act(async () => void fireEvent.click(armed(send())))
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
     const [, input] = resolve.mock.calls[0] as [string, Record<string, unknown>]
     expect(input).toMatchObject({ action: 'primary', answers: [{ choice: 1 }, { choice: 1 }, { choice: 0 }] })
@@ -89,7 +91,7 @@ describe('a card of several questions', () => {
     expect(send().disabled).toBe(true)
     expect(within(group('Size')).getByText('Use plain text on one line.')).toBeTruthy()
     fireEvent.change(box, { target: { value: '  extra large ' } })
-    await act(async () => void fireEvent.click(send()))
+    await act(async () => void fireEvent.click(armed(send())))
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
     expect((resolve.mock.calls[0] as [string, { answers: unknown }])[1].answers).toEqual([
       { choice: 0 },
@@ -131,7 +133,7 @@ describe('a card of several questions', () => {
     pick('Size', 'Other…')
     fireEvent.change(within(group('Size')).getByRole('textbox'), { target: { value: 'tiny' } })
     pick('Size', 'Small')
-    await act(async () => void fireEvent.click(send()))
+    await act(async () => void fireEvent.click(armed(send())))
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
     expect((resolve.mock.calls[0] as unknown as [string, { answers: unknown[] }])[1].answers[1]).toEqual({ choice: 0 })
   })

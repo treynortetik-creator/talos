@@ -1,7 +1,7 @@
 // Is this bridge the one of Main running on the SDK, and is the Claude Code it sits under really the child of the supervisor that workers.json
 // records? Used by the hook note (main-hook-note.ts) and by the hub's proof for Main's SDK asks (hub/server.ts). A pane Main proves itself by
 // its pane; this is the twin for the SDK child, which has no pane. Nothing here trusts a number a caller wrote: the supervisor's pid comes from
-// workers.json while its heartbeat is fresh, and each link of the ancestry is read from the system again.
+// workers.json while its heartbeat is fresh or from a supervisor.lock whose holder is alive, and each link of the ancestry is read from the system again.
 import { supervisorFresh } from '@talos-app/protocol'
 import { processStartTime, sameStart } from '../proc-identity.ts'
 import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
@@ -22,6 +22,14 @@ export function recordedSupervisor(home: string, now: number): number | undefine
  */
 export function lockHolderPeer(home: string, peer: number | undefined): number | undefined {
   return peer !== undefined && peer === lockHolder(home)?.pid ? peer : undefined
+}
+
+/**
+ * The pids that may be the parent of an SDK child: the live holder of supervisor.lock (the Mac helper, while workers.json names the app)
+ * and workers.json's supervisor while its heartbeat is fresh.
+ */
+export function supervisorPids(home: string, now: number): number[] {
+  return [lockHolder(home)?.pid, recordedSupervisor(home, now)].filter((p) => p !== undefined)
 }
 
 /** Is a process with this pid there?(EPERM means there is one that is not ours.) */

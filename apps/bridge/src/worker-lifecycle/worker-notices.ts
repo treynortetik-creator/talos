@@ -174,10 +174,10 @@ const deafSpan = (seconds: number): string => {
 export const lines = {
   /** The alert for the owner when a run reaches Needs you, posted on the thread he reads (the Mac's WorkerNotice.deafAlertLine). */
   deafAlert: (name: string, id: string, seconds: number) =>
-    `Needs you: Talos has not been able to send anything to the ${deafName(name, id)} thread for ${deafSpan(seconds)}, because its screen shows something Talos does not recognise. Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card.`,
+    `Needs you: Talos has not been able to send anything to the ${deafName(name, id)} thread for ${deafSpan(seconds)}, because its screen shows something Talos does not recognise. Restarting that thread usually fixes this and keeps the conversation. Restart is in that thread's settings, under "Its own agent". Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card.`,
   /** The one line a thread gets after the notice wait of refusals (the Mac's WorkerNotice.deafLine). */
   deaf: (name: string, id: string) =>
-    `The ${deafName(name, id)} thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card.`,
+    `The ${deafName(name, id)} thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under "Its own agent". If it stays that way, your messages wait for it. You can have Main take them from the card.`,
   /** Typing works again, with what Main answered meanwhile (the Mac's WorkerNotice.deafBackLine). */
   deafBack: (name: string, id: string, handled: { message: number; run: number; card: number }) => {
     const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`

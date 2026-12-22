@@ -211,6 +211,15 @@ export type RestartActorDeps = {
   /** A quiet stop (the owner is not told Main stopped), then a cold start. */
   stop: () => Promise<void>
   start: () => Promise<void>
+  /**
+   * The owner's restart also replaces a hosted bridge that is not live and connected (a frozen one never answers a tap). `bridgeBroken`
+   * is read before Main is stopped, `closeBridge` runs between the stop and the start and is given `closeBridgeMs` (default 15 s).
+   * `reviveBridge` runs once the start is over: a bridge that was closed and not replaced comes back, or no later tap would arrive.
+   */
+  bridgeBroken?: () => boolean
+  closeBridge?: () => Promise<void>
+  reviveBridge?: () => Promise<void>
+  closeBridgeMs?: number
   pinnedKey: (deviceId: string) => JwkP256T | undefined
   knownThread: (id: string) => boolean
   /** One line to the default thread, as the supervisor's own row. */
@@ -218,6 +227,8 @@ export type RestartActorDeps = {
 }
 
 const HOUR_S = 3600
+/** How long a restart waits for the hosted bridge to close (the MCP client ends a stopped process by SIGKILL in about 4 s). */
+const CLOSE_BRIDGE_MAX_MS = 15_000
 /** How far ahead of this computer's clock the owner's signed tap may be dated: the Mac's two minutes (RestartProofCheck). */
 export const OWNER_TAP_MAX_FUTURE_MS = 120_000
 /** The actor's own state across a restart (the guards deny it to sessions). */
@@ -236,7 +247,13 @@ export class RestartActor {
   private markMs = 0
   private last: MainRestartLastT | null
   /** The restart a request began: stopping, then started, then followed until it came back. */
-  private restart: { id: string; started: boolean; stallSaid: boolean } | null = null
+  private restart: {
+    id: string
+    started: boolean
+    startEnded: boolean
+    stallSaid: boolean
+    replaceBridge: boolean
+  } | null = null
   private needsYou: NeedsYouNow | null = null
   private readonly lines = new PhoneLines()
   private readonly file: RestartCheckFile
@@ -524,31 +541,67 @@ export class RestartActor {
         'restarting',
         restartingLine(r.byThread, r.byThread !== null && this.d.knownThread(r.byThread), r.proof.kind === 'none'),
       )
-    this.restart = { id: r.controlId, started: false, stallSaid: false }
+    // the owner's word only (an agent's own restart leaves the bridge as it was), judged before the stop can change what is read
+    const replaceBridge = asOwner && this.d.closeBridge !== undefined && this.d.bridgeBroken?.() === true
+    this.restart = { id: r.controlId, started: false, startEnded: false, stallSaid: false, replaceBridge }
     const phase = this.d.status().phase
     if (phase !== 'stopped' && phase !== 'idle') await this.d.stop()
+  }
+
+  /** Closes the hosted bridge for a new one: what goes wrong is logged, and Main starts anyway. */
+  private async replaceBridge(): Promise<void> {
+    const wait = this.d.closeBridgeMs ?? CLOSE_BRIDGE_MAX_MS
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<'late'>((r) => {
+      timer = setTimeout(() => r('late'), wait)
+    })
+    try {
+      const done = await Promise.race([
+        (this.d.closeBridge as () => Promise<void>)().then(() => 'closed' as const),
+        late,
+      ])
+      this.d.audit('restart_bridge_replaced', { result: done })
+    } catch (e) {
+      this.d.audit('restart_bridge_replaced', {
+        result: 'failed',
+        error: String((e as Error)?.message ?? e).slice(0, 200),
+      })
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** The restart a request began: started once Main is down, then followed to `came_back` or `stalled`. */
   private async follow(): Promise<void> {
     const f = this.restart
     if (!f) return
+    // the owner's Stop wins at any point: nothing more is started, and Main being down is not a restart that failed
+    if (this.d.ownerStopped()) {
+      this.restart = null
+      return
+    }
     const st = this.d.status()
     if (!f.started) {
       if (st.phase !== 'stopped' && st.phase !== 'idle') return
-      // the owner's Stop while it was on its way down wins: nothing is started
-      if (this.d.ownerStopped()) {
-        this.restart = null
-        return
-      }
       f.started = true
-      await this.d.start()
+      try {
+        if (f.replaceBridge) await this.replaceBridge()
+        if (!this.d.ownerStopped()) await this.d.start() // a Stop can come while the bridge closes
+      } finally {
+        f.startEnded = true
+        if (f.replaceBridge)
+          await this.d
+            .reviveBridge?.()
+            .catch((e) => this.d.audit('restart_bridge_revive_failed', { error: String((e as Error)?.message ?? e) }))
+      }
       return
     }
     const label = needsYouLabel(st, this.d.extras())
     let stall: string | null = label
     if (stall === null && st.phase === 'blocked') stall = STALL.blocked
-    if (stall === null && (st.phase === 'stopped' || st.phase === 'idle')) stall = STALL.notStarted
+    // The supervisor ticks every second and does not wait for the tick before: while that one still closes the old bridge (seconds,
+    // when it is frozen) or starts Main, Main is down on purpose. Only a start that has ended can have failed.
+    if (stall === null && f.startEnded && (st.phase === 'stopped' || st.phase === 'idle')) stall = STALL.notStarted
     if (stall === null && st.needsYou?.kind === 'start_stalled') stall = STALL.nothingKnown
     if (stall !== null) {
       if (this.last?.control_id !== f.id || this.last.outcome !== 'stalled' || this.last.detail !== stall)

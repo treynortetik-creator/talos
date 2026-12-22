@@ -135,7 +135,6 @@ const appState = (running: boolean | undefined, quitAt: number | null) =>
     '/home/alex/h',
     '/home/alex',
     () => {},
-    (env) => env,
     async () => [],
     () => {},
     {

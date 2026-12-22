@@ -84,22 +84,32 @@ export function readInboundPeersChecked(home: string): InboundPeer[] | undefined
 
 const write = (home: string, peers: InboundPeer[]): void => writeJsonAtomic(file(home), { v: 1, peers })
 
-/** Adds the connection, replacing one of the same name. */
-export function addInboundPeer(home: string, p: InboundPeer): void {
-  write(home, [...readInboundPeers(home).filter((x) => x.name !== p.name), p])
+/** The list for a write: refuses (throws) when the file is there but cannot be read, so a write never replaces what it could not see. */
+function readForWrite(home: string): InboundPeer[] {
+  const all = readInboundPeersChecked(home)
+  if (!all) throw new Error(`${PEERS_INBOUND_FILE} cannot be read; repair it first (nothing was changed)`)
+  return all
 }
 
-/** True when there was one to remove. */
+/** Adds the connection, replacing one of the same name. Throws when the list cannot be read. */
+export function addInboundPeer(home: string, p: InboundPeer): void {
+  write(home, [...readForWrite(home).filter((x) => x.name !== p.name), p])
+}
+
+/** True when there was one to remove. Throws when the list cannot be read. */
 export function removeInboundPeer(home: string, name: string): boolean {
-  const all = readInboundPeers(home)
+  const all = readForWrite(home)
   const rest = all.filter((x) => x.name !== name)
   if (rest.length === all.length) return false
   write(home, rest)
   return true
 }
 
-export const inboundPeerByConn = (home: string, connId: string): InboundPeer | undefined =>
-  readInboundPeers(home).find((p) => p.conn_id === connId)
+/** The connection with this id; `null` when the list is confirmed to have none, `undefined` when the list cannot be read now. */
+export function inboundPeerByConn(home: string, connId: string): InboundPeer | null | undefined {
+  const all = readInboundPeersChecked(home)
+  return all ? (all.find((p) => p.conn_id === connId) ?? null) : undefined
+}
 
 /** The key the signing secret of a configured peer is kept under in the SecretStore. */
 export const PEER_SECRET_SERVICE = 'com.talos.app.peer'

@@ -56,7 +56,7 @@ describe('runEnrollment: proof of possession', () => {
       vi.fn(async (url: string) => {
         calls.push(url)
         if (url === '/api/me') return json(200, { device_pinned: false, has_passkey: false })
-        return json(409, { error: 'device_exists' })
+        return json(409, { error: 'some_other_conflict' })
       }),
     )
     await expect(

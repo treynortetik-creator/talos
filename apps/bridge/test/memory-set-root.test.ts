@@ -193,3 +193,38 @@ test('set-root leaves invalid configurations and failed repairs untouched', asyn
     expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
   }
 })
+
+test('updating a root by its exact label preserves the other root with a similar name', async () => {
+  const home = tempHome()
+  made.push(home)
+  const agent = agentWith('one', 'two', 'new')
+  const first = { ...root('project_notes', 'one'), label: 'Project Notes' }
+  const second = { ...root('project_notes_2', 'two'), label: 'Project-Notes' }
+  writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [first, second])))
+  expect(await cmdMemory({ home } as never, ['set-root', 'Project-Notes', 'new'], io().io)).toBe(0)
+  expect(JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots).toEqual([first, { ...second, path: 'new' }])
+})
+
+test('updating a root by its exact id beats a derived-id match on another label', async () => {
+  const home = tempHome()
+  made.push(home)
+  const agent = agentWith('one', 'two', 'new')
+  // "project_notes_" is a valid stored id, and the id derived from it is the other root's "project_notes"
+  const first = { ...root('project_notes', 'one'), label: 'Project Notes' }
+  const second = { ...root('project_notes_', 'two'), label: 'Other' }
+  writeFileSync(memoryJson(home), JSON.stringify(cfgFile(agent, [first, second])))
+  expect(await cmdMemory({ home } as never, ['set-root', 'project_notes_', 'new'], io().io)).toBe(0)
+  expect(JSON.parse(readFileSync(memoryJson(home), 'utf8')).roots).toEqual([first, { ...second, path: 'new' }])
+})
+
+test('only the root that was named may have a missing folder, not one with the same derived id', async () => {
+  const home = tempHome()
+  made.push(home)
+  const agent = agentWith('two', 'new')
+  const first = { ...root('project_notes', 'gone'), label: 'Project Notes' }
+  const second = { ...root('project_notes_2', 'two'), label: 'Project-Notes' }
+  const body = JSON.stringify(cfgFile(agent, [first, second]))
+  writeFileSync(memoryJson(home), body)
+  expect(await cmdMemory({ home } as never, ['set-root', 'Project-Notes', 'new'], io().io)).toBe(1)
+  expect(readFileSync(memoryJson(home), 'utf8')).toBe(body)
+})

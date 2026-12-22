@@ -290,6 +290,10 @@ print("dirs=%s once=%d stray=%d" % ("+".join(dirs), len(mine), len(stray)))
 PY
 )"
 [ "$got" = "dirs=memory+.learnings once=1 stray=0" ] && ok "layout 2: the corpus covers memory/wiki once and ignores a stray top-level wiki/" || no "layout 2 corpus with a stray wiki/" "$got"
+for d in examples clients/acme/examples clients/acme/briefs clients/acme/briefs/personal; do mkdir -p "$Z/memory/wiki/$d"; printf '# Note\ntext\n' > "$Z/memory/wiki/$d/n.md"; done
+mkdir -p "$Z/memory/briefs"; printf '# Brief\ntext\n' > "$Z/memory/briefs/n.md"
+got="$(cd "$Z/scripts/memory" && python3 -c 'import corpus, os; print(" ".join(r for r in (os.path.relpath(p, corpus.ROOT) for p in corpus.source_files()) if r.endswith("/n.md")))' 2>&1)"
+[ "$got" = "memory/wiki/clients/acme/briefs/n.md memory/wiki/clients/acme/examples/n.md" ] && ok "layout 2: memory/wiki/examples/, memory/briefs/ and personal/ are left out; the owner's own briefs/ and examples/ folders are searched" || no "layout 2 left-out folders" "$got"
 Y="$SB/lone"; mkagent "$Y" 1; rm -f "$Y/scripts/_talos_layout.py"
 out="$(cd "$Y" && bash scripts/wiki-search.sh zorptastic 2>&1)"
 <<<"$out" grep -q '^  wiki/concepts/zorptastic-widgets.md$' && ok "a lone scripts/ copy without _talos_layout.py still searches a layout-1 wiki" || no "lone copy of wiki-search.sh" "$out"

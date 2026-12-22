@@ -31,7 +31,7 @@ import { DeveloperSection } from './DeveloperSection.tsx'
 import { MediaRetentionSection } from './MediaRetentionSection.tsx'
 import { MemoryFoldersSection } from './MemoryFoldersSection.tsx'
 import { OpenSourceLicenses } from './OpenSourceLicenses.tsx'
-import { NOT_CONNECTED_LINE, useWriteBlock } from './offline.ts'
+import { NOT_CONNECTED_LINE, useAgentRestartable, useWriteBlock } from './offline.ts'
 import { ShortcutsSection } from './ShortcutsSection.tsx'
 import { AccountSection, AppearanceSection, ApprovalsSection, NotificationsSection } from './sections.tsx'
 import { SETTING_ANCHORS } from './settingsIndex.ts'
@@ -218,6 +218,7 @@ export function SettingsScreen() {
   const wide = useMediaQuery('(min-width: 768px)')
   // Shortcuts are for a keyboard: the phone does not list them.
   const sections = useSections().filter((s) => s.id !== 'shortcuts' || wide)
+  const restartable = useAgentRestartable()
   const block = useWriteBlock()
   const agentUnsaved = useAgentUnsaved()
   const { search, hash } = useLocation()
@@ -343,7 +344,8 @@ export function SettingsScreen() {
           ) : null}
           {block === 'mac' && ['limits', 'work-wording'].includes(activeId ?? '') && (
             <p role="status" className="mb-3 text-sm text-text-2">
-              Your Mac is offline. You can change these settings when it reconnects.
+              {restartable ? 'The agent is disconnected.' : 'Your Mac is offline.'} You can change these settings when
+              it reconnects.
             </p>
           )}
           <Component

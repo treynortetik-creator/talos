@@ -8,7 +8,7 @@ import {
   type ScheduleDetailT,
   type ScheduleT,
 } from '@talos-app/protocol'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { placeWords, useHost } from '../../lib/hostWords.ts'
@@ -16,6 +16,7 @@ import { cn } from '../../ui/cn.ts'
 import { IconBack } from '../../ui/icons.tsx'
 import { Button, Input, Textarea } from '../../ui/index.ts'
 import { ScrollRegion } from '../../ui/ScrollRegion.tsx'
+import { bothTimes, nextFire } from './clocks.ts'
 import { PROMPT_CAP_BYTES } from './constants.ts'
 import {
   blankForm,
@@ -29,10 +30,11 @@ import {
   WEEKDAYS,
   type WhenKind,
   whenFromForm,
+  whenTouched,
 } from './logic.ts'
 import { MemoryToggle } from './MemoryToggle.tsx'
 import { ProposalCard, proposeError, useCardFor } from './Proposal.tsx'
-import { CAPS, FIELD, Field } from './shared.tsx'
+import { CAPS, FIELD, Field, useSchedTime } from './shared.tsx'
 
 const KINDS: Array<{ id: WhenKind; label: string }> = [
   { id: 'daily', label: 'Every day' },
@@ -58,6 +60,15 @@ type Props =
   | { mode: 'create'; schedule?: undefined; detail?: undefined; onCancel?: () => void; onDone?: () => void }
   | { mode: 'edit'; schedule: ScheduleT; detail: ScheduleDetailT; onCancel: () => void; onDone: () => void }
 
+/** What one read of a job gives the form: its revision, its values, and whether its prompt came cut. */
+const baseFrom = (d: ScheduleDetailT) => ({
+  opened: d.schedule,
+  original: formFromSchedule(d.schedule, d.prompt),
+  promptCut: d.prompt_truncated,
+})
+type FormBase = Omit<ReturnType<typeof baseFrom>, 'opened'> & { opened: ScheduleT | null }
+const BLANK_BASE: FormBase = { opened: null, original: blankForm(null), promptCut: false }
+
 /**
  * What the review screen says above the card of an older Mac, whose card waits for a tap (a current Mac saves at once and shows no card).
  */
@@ -76,26 +87,15 @@ export function ScheduleForm(p: Props) {
   const defaultThread = useTalos((s) => s.config?.default_thread ?? 'general')
   const snap = useTalos((s) => s.schedules.snapshot)
   const macOnline = useTalos((s) => s.presence.bridge_online)
-  // Off a Mac there is no background timer yet: a job runs in a Talos thread or not at all (the bridge refuses the rest)
   const host = useHost()
-  const offMac = host === 'windows' || host === 'linux'
   // The form starts from ONE read of the job and never silently re-bases: the detail's job and its prompt, the same read, so the
   // revision Save sends and the values the owner saw cannot come from different moments (the list row is newer or older
   // than the detail, and a Save must not carry the list's revision over the detail's old words).
-  // After this form's own Save lands, "Back to the form" takes ONE fresh read and re-bases on it, so a second edit carries the
-  // revision that Save produced and not the one the form first opened on.
-  const [base, setBase] = useState(() => {
-    const o = p.mode === 'edit' ? p.detail.schedule : null
-    return { opened: o, original: o && p.mode === 'edit' ? formFromSchedule(o, p.detail.prompt) : blankForm(null) }
-  })
+  // After this form's own Save lands, "Back to the form" takes ONE fresh read and starts over from it, values and revision
+  // together: old values under the new revision would count as the owner's edits and overwrite what changed meanwhile.
+  const [base, setBase] = useState<FormBase>(() => (p.mode === 'edit' ? baseFrom(p.detail) : BLANK_BASE))
   const { opened, original } = base
-  // a job made to run in the background (or with only listed tools, which also runs by itself), opened off a Mac: its only
-  // choices are a Talos thread and full permissions, shown as a change to save
-  const [f, setF] = useState<FormState>(() =>
-    offMac && (original.runner !== 'session' || original.permissions === 'restricted')
-      ? { ...original, runner: 'session', permissions: 'full' }
-      : original,
-  )
+  const [f, setF] = useState<FormState>(original)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   // counts Saves that ended with a field error: each one moves focus to the first invalid field (a phone shows one screenful)
@@ -111,6 +111,7 @@ export function ScheduleForm(p: Props) {
   // become "name-2" because the refreshed list now holds the first job.
   const createId = useRef<{ name: string; id: string } | null>(null)
   const sending = useRef(false)
+  const rereading = useRef(false)
   const reviewCard = useCardFor(review?.ref ?? null)
   const up = <K extends keyof FormState>(k: K, v: FormState[K]) => {
     setF((x) => ({ ...x, [k]: v }))
@@ -123,9 +124,16 @@ export function ScheduleForm(p: Props) {
         return rest
       })
   }
+  // The time typed here is read on the Mac's clock. When this device's clock shows another time, the form and "Saved." say so.
+  // An edit that leaves the schedule alone keeps the job's own (a job with several times a day has more than the form shows).
+  const clockNoteId = useId()
+  const t = useSchedTime(snap?.health ?? null)
+  const when = opened && !whenTouched(original, f) ? opened.when : whenFromForm(f)
+  const clocks = snap ? bothTimes(nextFire(when, t.now, t.tz), t.tz, t.hereTz) : null
   const bytes = utf8Len(f.prompt)
   const overCap = bytes > PROMPT_CAP_BYTES
-  const readOnlyPrompt = p.mode === 'edit' && p.detail.prompt_truncated
+  // from the same read as the prompt in the form: a cut prompt must never become editable, or Save would lose the rest
+  const readOnlyPrompt = base.promptCut
   // a description the agent wrote can be longer than the form edits: it is shown, never cut
   const longDescription = p.mode === 'edit' && f.description.length > EDIT_LIMITS.description
   const cancel = () => (p.onCancel ? p.onCancel() : nav('/schedules'))
@@ -140,6 +148,24 @@ export function ScheduleForm(p: Props) {
     first?.focus()
     first?.scrollIntoView?.({ block: 'center' })
   }, [failedSaves])
+
+  const backToForm = async () => {
+    if (rereading.current) return // a second tap's late answer would wipe what the owner typed since
+    if (review?.saved && p.mode === 'edit') {
+      rereading.current = true
+      try {
+        const next = baseFrom((await client.schedules.getSchedule(p.schedule.id, null)).detail)
+        setBase(next)
+        setF(next.original)
+      } catch {
+        // keep the old revision: the Mac refuses a stale Save in words rather than overwriting
+      } finally {
+        rereading.current = false
+      }
+    }
+    setReview(null)
+    setSlow(false)
+  }
 
   const submit = async () => {
     if (sending.current) return // two quick taps are one Save
@@ -240,9 +266,16 @@ export function ScheduleForm(p: Props) {
         {review ? (
           <div className="space-y-3 p-4">
             {review.saved ? (
-              <p role="status" data-testid="saved-line" className="m-0 text-md font-medium">
-                Saved.
-              </p>
+              <>
+                <p role="status" data-testid="saved-line" className="m-0 text-md font-medium">
+                  Saved.
+                </p>
+                {clocks ? (
+                  <p className="m-0 text-sm text-text-2" data-testid="clock-note">
+                    {clocks}
+                  </p>
+                ) : null}
+              </>
             ) : slow && !reviewCard ? (
               <p role="status" data-testid="slow-save" className="m-0 text-md">
                 {placeWords(
@@ -263,21 +296,7 @@ export function ScheduleForm(p: Props) {
               </>
             )}
             <div className="flex gap-2">
-              <Button
-                variant="outline"
-                onClick={async () => {
-                  if (review.saved && p.mode === 'edit') {
-                    try {
-                      const fresh = (await client.schedules.getSchedule(p.schedule.id, null)).detail
-                      setBase({ opened: fresh.schedule, original: formFromSchedule(fresh.schedule, fresh.prompt) })
-                    } catch {
-                      // keep the old revision: the Mac refuses a stale Save in words rather than overwriting
-                    }
-                  }
-                  setReview(null)
-                  setSlow(false)
-                }}
-              >
+              <Button variant="outline" onClick={() => void backToForm()}>
                 Back to the form
               </Button>
               <Button variant="ghost" onClick={() => (p.onDone ? p.onDone() : nav('/schedules'))}>
@@ -397,7 +416,23 @@ export function ScheduleForm(p: Props) {
                 ) : null}
                 <Field label="Time" error={errors.time}>
                   {(a) => (
-                    <Input {...a} type="time" required value={f.time} onChange={(e) => up('time', e.target.value)} />
+                    <>
+                      <Input
+                        {...a}
+                        aria-describedby={
+                          [a['aria-describedby'], clocks ? clockNoteId : null].filter(Boolean).join(' ') || undefined
+                        }
+                        type="time"
+                        required
+                        value={f.time}
+                        onChange={(e) => up('time', e.target.value)}
+                      />
+                      {clocks ? (
+                        <p id={clockNoteId} className="m-0 text-sm text-text-2" data-testid="clock-note">
+                          {clocks}
+                        </p>
+                      ) : null}
+                    </>
                   )}
                 </Field>
                 {f.kind === 'days' && errors.when ? (
@@ -454,12 +489,11 @@ export function ScheduleForm(p: Props) {
               <fieldset className="m-0 space-y-2 border-0 p-0">
                 <legend className={cn(CAPS, 'mb-1 text-text-2')}>Runs in</legend>
                 <div className="flex flex-col gap-2">
-                  {(offMac
-                    ? ([['session', 'In a Talos thread']] as const)
-                    : ([
-                        ['session', 'With my live agent'],
-                        ['headless', 'In the background (no agent needed)'],
-                      ] as const)
+                  {(
+                    [
+                      ['session', 'With my live agent'],
+                      ['headless', 'In the background (no agent needed)'],
+                    ] as const
                   ).map(([id, label]) => (
                     <label key={id} className="flex min-h-11 items-center gap-2 text-md">
                       <input type="radio" name="runner" checked={f.runner === id} onChange={() => up('runner', id)} />
@@ -467,13 +501,7 @@ export function ScheduleForm(p: Props) {
                     </label>
                   ))}
                 </div>
-                {offMac ? (
-                  <p className="m-0 text-sm text-text-2" data-testid="no-background-note">
-                    {host === 'windows'
-                      ? "Jobs that run by themselves in the background need a timer that isn't on a Windows PC yet."
-                      : "Jobs that run by themselves in the background need a timer that isn't on this computer yet."}
-                  </p>
-                ) : f.runner === 'headless' ? (
+                {f.runner === 'headless' ? (
                   <p className="m-0 text-sm text-text-2" data-testid="background-note">
                     Runs without your agent, with no one watching. macOS can block background runs after Claude Code
                     updates.
@@ -484,13 +512,11 @@ export function ScheduleForm(p: Props) {
               <fieldset className="m-0 space-y-2 border-0 p-0 pb-4">
                 <legend className={cn(CAPS, 'mb-1 text-text-2')}>Permissions</legend>
                 <div className="flex flex-col gap-2">
-                  {(offMac
-                    ? // a restricted job runs by itself, which needs the timer a Mac has (the runner line says why)
-                      ([['full', 'Full permissions']] as const)
-                    : ([
-                        ['full', 'Full permissions'],
-                        ['restricted', 'Only the tools I list'],
-                      ] as const)
+                  {(
+                    [
+                      ['full', 'Full permissions'],
+                      ['restricted', 'Only the tools I list'],
+                    ] as const
                   ).map(([id, label]) => (
                     <label key={id} className="flex min-h-11 items-center gap-2 text-md">
                       <input

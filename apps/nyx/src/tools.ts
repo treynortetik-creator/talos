@@ -377,7 +377,7 @@ export async function nyxPropose(c: pg.PoolClient, userId: string, a: Record<str
   let base: number | null = null;
   if (pageId) {
     if (!UUID.test(pageId)) bad('page_id is not valid');
-    const p = (await c.query('select place, team_id, version from nyx.pages where id = $1', [pageId])).rows[0];
+    const p = (await c.query('select place, team_id, version from nyx.pages where id = $1 and status = \'current\' and page_type = \'page\'', [pageId])).rows[0];
     if (!p) bad(NOTHING);
     if (p.place !== place) bad(`That page lives in ${p.place}, not ${place}.`);
     teamId = p.team_id; base = p.version;

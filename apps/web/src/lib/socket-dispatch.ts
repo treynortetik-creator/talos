@@ -72,7 +72,7 @@ export function createSocketDispatch(c: SocketCtx) {
       case 'thread.unread':
         return onThreadUnread(frameCtx, frame)
       case 'config.sync':
-        return onConfigSync(frameCtx, frame)
+        return onConfigSync(frameCtx, frame, isCatchup)
       case 'catchup.batch':
         return onCatchupBatch(frameCtx, frame)
       case 'catchup.reset':

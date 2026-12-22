@@ -1,5 +1,364 @@
 # Changelog
 
+## The Mac app says version 0.1.45
+
+- The entries below, down to version 0.1.44, are new in this version.
+
+## A muted thread no longer hides another thread's notification
+
+- When events for two threads arrived together and the first thread was muted or set to "needs you only", your phone stayed silent for both. Now you are notified for the first thread that allows it (#2188).
+
+## A thread that stops taking messages
+
+- A thread no longer stops taking messages when Claude Code shows its new "restart to apply" update notice. And when a thread does wait because of something on its screen, Talos now says that restarting it usually fixes this and keeps the conversation, and that Restart is in the thread's settings, under "Its own agent" (#2429).
+
+## "Is waiting on you" reaches a phone that was offline for hours
+
+- When a session waits on you while your phone has no signal, for example on a flight, the notification is now kept for 12 hours instead of two. If the wait ends first, the notification can still arrive.
+- If the push service refuses a notification about a waiting session or a card that needs you, Talos now keeps trying every hour while it is still open. Before, it gave up after about 15 minutes (#2425).
+
+## Restart your agent from Home
+
+- When your agent is disconnected but your Mac is on, Home and Health now say so and offer Restart, as a thread already does, instead of telling you to wake the Mac. On a network that blocks Talos's live connection, you see only that, not a second notice about the Mac (#2414).
+
+## Parking at the plan limit no longer rings your phone for every thread
+
+- When your plan limit is close and Talos parks your threads by itself, each thread still says so, but without a notification or an unread mark. A Park you pressed is confirmed as before. Terminal threads in the Mac app still notify (#2417).
+
+## A tapped notification keeps its thread on bad signal
+
+- If you tap a reply notification while there is no signal for a moment, or while your server restarts, Talos now keeps trying to open that thread and offers the thread list as a way out. Before, it opened Home and the thread was lost (#2402).
+
+## A notification that is tried again rings only the device that missed it
+
+- When your iPhone could not be reached, Talos tried again and rang your browser each time as well: up to five times for one waiting session. Now only the device that has not had it rings. This covers cards that need you, "is waiting on you", the summary after quiet hours and the alerts about your Mac (#2401, #2408).
+
+## Your agent reconnects by itself after a longer fault
+
+- If the part of Talos that connects your agent to your phone can't start again, your Mac now keeps trying every 15 minutes. Before, it stopped after about three minutes, and you had to use Restart agent (#2409).
+
+## "Your Mac session stopped" reaches a phone that was offline
+
+- The alerts that your Mac's session stopped, that the Mac is back and that your messages have not reached it now wait 12 hours for a phone without signal, for example on a flight. Before, they were gone after an hour and nothing followed. "Mac is back" replaces "Mac session stopped", and comes once the connection has lasted two minutes.
+- If the push service refuses one of these alerts, or "disk is nearly full", Talos tries again (#2408).
+
+## A waiting session is no longer silenced by an old card
+
+- When a session has waited on you for ten minutes, your phone is now told even if an older card is still open in that thread. Before, one forgotten card kept every later "is waiting on you" quiet. A card made for that same wait still counts as its notification, so you don't get two (#2401).
+
+## Networks that block the live connection
+
+- On a network that lets web pages through but blocks Talos's live connection (some hotel and office Wi-Fi), the banner now says so and how to get around it: your messages are kept, and another network such as mobile data works. Before, it said it could not reach your server, or nothing at all if the app was opened there (part of #2320).
+
+## A sign-in card nobody took
+
+- If Claude's sign-in lapses while you are away and the first sign-in card runs out, Talos now offers it again, three cards in all, and starts the waiting threads once you have signed in. Before, a second card often never came, and signing in did not start the thread (#2297).
+
+## Cards that move under your finger
+
+- A tap on a card or choice that has only just appeared, moved or come out from under a sheet now does nothing, so it cannot answer something you have not read. The thread keeps a waiting card in place; Jump goes on past it (#2336).
+
+## One-line message box on the phone
+
+- On a phone the message box is one line when empty, with + and Send beside the text; it grows to six lines with both staying at the bottom edge (#2332).
+
+## Photos still loading in the iPhone app
+
+- In the iPhone app, a photo or file you picked that is still loading (for example from iCloud) now shows "Getting your photo…" in the message box, and Send waits for it. Before, your caption went out alone and the photo turned up in the box afterwards. Tap Stop waiting to send without it; if you switch threads meanwhile, the photo still goes to the thread you picked it in (#2333).
+
+## Restart a disconnected agent from your phone
+
+- When your agent is disconnected but your Mac is on, Settings → My agent & threads on the phone and web now has a working Restart agent button, and the banner links to it. The phone says when the Mac was asked, when it is restarting, and when the agent is back. If the Mac itself is offline, it says so and shows no button. Only a device you paired can do it, and not more than once in two minutes. The Mac and the server both need this update. An agent that runs in the terminal also needs the Talos app open on the Mac (#2181).
+
+## Wake-ups in Schedules after a trip
+
+- Schedules shows a wake-up your agent set at the time it will really happen, also after the Mac changed time zone. It no longer says it is waiting for the agent while it is only waiting for its time (#2291).
+
+## One-time reminders after a trip
+
+- "Remind me in one hour" now comes in one hour when the Mac has moved to another time zone and Settings still has the old one. Before, it could come hours late, run at once or never. The agent can give a one-time job's time with its UTC offset. When it leaves the offset out and the two time zones disagree, Talos refuses the job and shows the agent the time on both clocks. It also refuses a time that has already passed, or a day on which that job has already run. If the Mac changes time zone while a one-time job's card is waiting, approving the card saves nothing and says to ask again (#2201).
+- Saving a one-time job too late for it to run, from a card or from your own schedule form, now says so and saves nothing. Before, it said "Saved." and the job never ran. If the job can still start, the card says it runs now instead of naming a past time as its next run (#2201).
+
+## Schedule times say whose clock they use
+
+- When your phone and your Mac are in different time zones, the schedule form, its Saved screen and a job's page name the Mac's clock and give the time on both, for example 3:00 PM New York time, 2:00 PM where you are (#2202).
+
+## Closing the lid during an update
+
+- Closing the lid during an update no longer undoes it. The time your Mac spends asleep no longer counts against the update's time limit (#2301).
+
+## Unread counts of deleted threads
+
+- A thread you archived with unread replies and then deleted no longer counts on the app icon or in the phone menu (#2248).
+
+## Threads say what Park, Restart and Start fresh did
+
+- Park, Restart and Start fresh now say in the thread what they did, also for threads that run without a terminal (#1863).
+
+## The first-chat tip
+
+- On a new setup, the first-chat tip now waits until setup has left Home, so you get to read it (#2240).
+
+## Page cards after a dropped connection
+
+- A published page's card that could not load shows up once the connection is back. Before, it stayed missing until you left the thread and came back (#2249).
+
+## Recall after you change a note
+
+- When you correct, delete or move a note, your agent no longer quotes its old text (#2192).
+
+## Starting a crashed thread again
+
+- Restart, Start fresh and Resume now work at once after a thread's agent crashed several times. Before, they said the thread was starting, but nothing started for up to 15 minutes (#2169).
+
+## Unsent answers on a card
+
+- Answers you picked or typed on a card and did not send yet are still there after you look at another thread (#2168).
+
+## Editing a scheduled job twice
+
+- Editing a job a second time in one sitting can no longer put its old prompt back over a newer one (#2166).
+
+## Replies when the connection stalls
+
+- When the connection stalls, a thread's agent now hears that its reply is queued. Before, it could be told the reply might be lost, though it arrived later (#2155).
+
+## Expired cards
+
+- An expired card now says why it expired, in plain words. Before, the reason was lost (#1569).
+
+## Messages stuck in a switched-off thread
+
+- A message that an older version left waiting in a switched-off thread now gets a card again, so you can hand it to Main or drop it (#2126).
+
+## Joining a server twice at once
+
+- Two joins started at the same moment can no longer both go ahead when one of them stalls (#2113).
+
+## Snooze on Home
+
+- Snooze now works on a thread that is still working: it waits in Up next until the snooze ends. Before, Snooze did nothing on those rows and then hid the thread's next reply. Finished cards no longer offer Snooze (#1964).
+
+## Questions with buttons
+
+- Each unanswered question at the end of a chat now keeps its answer buttons. When your agent asked several questions in one turn, only the newest had buttons, and you had to type the other answers (#1878).
+
+## Settings from a newer Mac
+
+- A setting that only a newer Mac app knows no longer disappears from your devices when they reconnect (#1945).
+
+## Messages handed to Main
+
+- A message in a thread that Main takes over is no longer lost if Talos stops or its database is locked at that moment (#616).
+
+## Adding a tool from Claude
+
+- When you add a tool that is already set up in Claude, its sign-in port now comes along, so sign-in works for tools that need a fixed port (#2120).
+
+## Overnight alert
+
+- The overnight alert now says "1 item" instead of "1 items" (#1642).
+
+## Alerts with a long agent name
+
+- The alert that says messages have not reached your Mac no longer loses its last words when your agent has a long name (#1641).
+
+## Secrets when two parts of Talos start together
+
+- Moving an older saved secret to its new place can no longer overwrite a newer one that was saved at the same moment (#595).
+
+## New device alerts
+
+- You no longer get a "New device pinned" alert for a device you already removed, or whose pairing was cancelled (#1742).
+
+## Approving a scheduled job
+
+- The approval card of a scheduled job now shows what matters first: the tools that were added or removed, those that can run commands or change files ahead of the read-only ones, and the change to the prompt. A long tool list no longer pushes the prompt off the card (#1763).
+- The whole tool list and long texts are below the main text. If part of something is missing from the card, the card says so, and never calls it full (#1763).
+
+## Replies when storage fails
+
+- If a reply or an app page cannot be queued for sending, Talos no longer leaves a copy behind that the other devices never get, and a crash cannot save only half of a reply (#1549).
+
+## Slack messages after a changed signing secret
+
+- Just after you change a Slack app's signing secret, a message that arrives right at the time limit of the signature check is no longer dropped by mistake (#2044).
+
+## Removed tools
+
+- A tool you switched off and then removed no longer stays in the Tools tab as Off (part of #1659).
+
+## The / list after a restart
+
+- After Main restarts, the / list no longer offers commands from the session before it (#2030).
+
+## Messages sent around midnight
+
+- A message that waited to be sent across midnight no longer puts a second "Yesterday" heading below today's messages (#1961).
+
+## Questions at high zoom
+
+- Pop-up questions now fit the window at high zoom and in small windows, so you can scroll to the heading and the buttons (#535).
+
+## Drafts in two windows
+
+- If the app cannot read a saved draft just after you send, clearing the box no longer deletes a different draft you were writing in another window (#2008).
+
+## Schedules made again under the same name
+
+- If you delete a job that was resting after a usage limit and make a new one with the same name, the new job now runs on time instead of waiting out the old rest (#1802).
+
+## Uninstalling Talos
+
+- Uninstalling Talos no longer removes a Chronos session hook you set up yourself. If it leaves a hook in place, it tells you (#1631).
+
+## Stored photos and files
+
+- The Talos server now starts even if it cannot delete one old file, and it keeps files nothing refers to for 14 days instead of deleting them at the next start, so restoring a backup no longer loses them (part of #1546).
+
+## Changes to an agent's instructions made outside Talos
+
+- When another program changes only the last line break of AGENTS.md, Talos now shows that as the difference. Before, it said the file had changed but showed nothing (#511).
+
+## Chronos email and GitHub triggers
+
+- An email or GitHub event that has to wait for the hourly limit is no longer lost when 10 newer ones arrive. Chronos keeps up to 200 waiting events per trigger, runs the oldest first, and tells you if it had to drop any (#1847).
+
+## App icon badge
+
+- The number on the app icon no longer counts a card that was altered on the way and that Needs you leaves out (#1639).
+
+## Moving a memory folder
+
+- `talos-app memory set-root` now changes the folder you named when two names look alike, such as "Project Notes" and "Project-Notes". Before, it could change the other one (#476).
+
+## Settings changed on this Mac
+
+- After you add a plugin to one thread, or open a terminal on a thread, your next settings change from another device is no longer refused (#1944).
+## Messages after a failure on this Mac
+
+- A message you send is no longer left on "Sent" when Talos on this Mac hits a problem handing it over (a full disk or a locked database, say). Talos asks for it again after 30 seconds, then every few minutes, for as long as it takes, and the message arrives once when the problem clears. A shared item that could not be saved to your shared inbox is asked for again the same way (#1910).
+- A message from a linked agent that is retried this way shows its "From" line in the Inbox once, not once per try.
+
+## Messages from linked agents
+
+- A message from a linked agent is no longer thrown away when Talos cannot read its list of linked agents (`peers-inbound.json`) at that moment. Talos holds it, tells you once in the Inbox, and delivers it by itself on the next check after the file reads again (#1856).
+- `talos-app peer link` and `peer accept` now check that file first and stop with a plain message, before they make an inbox or use up a code. If a later step still fails, `peer accept` removes the inbox it made (#1856).
+
+## Suggestions on archived team pages (Nyx)
+
+- A suggestion for a team page that is archived, deleted or a brief is now refused, both when it is made through Claude and when someone approves it. Before, approving one changed the hidden page (#1942, #2081).
+
+## Tapping a long answer
+
+- A tap on an option longer than 600 characters now reaches the agent. Before, the agent was told that nobody answered (#541).
+
+## Weekly snapshot
+
+- If your whole notes folder is deleted, the weekly snapshot now records that. Before, it said there was nothing to do and the last snapshot kept the old notes (#759).
+
+## Memory folders in Settings
+
+- The Memory folders section now says what the folders are for: thread sessions may look up notes in them. Before, it said Notes shows these folders, a screen that no longer exists (#1794).
+## Home lists a thread that is waiting for you
+
+- A thread that waits on you without an approval card (the agent asked for you, it needs a sign-in, it hit a usage limit, or its start is held at a prompt) now shows under Needs you on Home, with the reason on the row, instead of leaving Home to say nothing needs you (#1963).
+- The Needs you number on the tab bar and sidebar is now the same number as Home's tab, so snoozing a card changes both together.
+## Pairing a device under a new passkey ends the old one
+
+- When a paired device pairs again with a different passkey, your Talos server now signs that device out of its sessions under the old passkey and closes their live connections at once. The old passkey is deleted too, unless another device that is paired, or still waiting to be paired, uses it (#1986).
+- Removing a device now also keeps, and warns about, a passkey that a device you paired before still uses (#1986).
+- A sign-in that is under way when its passkey is deleted, or its device is removed, is refused (#1986).
+## When Claude can't be reached
+
+- On an unsteady connection, Talos now says "Can't reach Claude" once per outage, after 60 seconds in all without a connection. Before, server errors or background work in between could make it repeat the message, or never send it (#2046).
+## What became of a waiting message
+
+- When a waiting message is sent again with Retry, or moves to its thread's own new session, its old card now says so. Before, the card could say the thread had answered it, or that it was no longer waiting (#1798).
+## Searching for Chinese, Japanese and emoji
+
+- Message search now finds a Chinese or Japanese word anywhere in a sentence. Before, only the start of a run of characters matched, so 开会 did not find 我们明天下午三点开会 (#1833).
+- Searching for an emoji, such as 👍🏿, now lists the messages that contain it, also while your Mac is offline. Before, it always said nothing was found (#1744).
+## Done in the Inbox stays done
+
+- Opening an Inbox item on a slow connection no longer brings it back after you finished or snoozed it in another tab or on another device (#1232).
+## Editing a thread's AGENTS.md
+
+- Text you typed in a thread's Instructions tab and did not save yet is still there after you look at another tab on the same page. Before, it was gone without a warning (#2167).
+- If you open another tab while AGENTS.md is still loading or saving, the editor closes when that ends, and Edit AGENTS.md loads the file as it is then. Words you did not save keep it open. Before, it could come back with old text (#2265).
+
+## Nyx and fleet mode for a thread's own agent on the Mac
+
+- On the Mac, a thread's own background agent can use Nyx while the app's own record is out of date, and its fleet work follows the permission mode it is really in. Before, Talos did not recognise the agent, because the background helper starts it and not the app (#1779).
+## Old cards in long threads
+
+- The app no longer keeps every finished approval card for good. Old finished cards are dropped from its saved copy, so a thread with hundreds of approvals stays quick to open. Cards that wait for you, wait for a result, or finished today are kept (#1960).
+## A long handoff note keeps the work in progress
+
+- When the agent's handoff note is long, the agent now gets its start after a restart or compaction, where the work in progress is, and is told which file to read for the rest. Before, it got only the end. The setup kit is now 1.2.8-cli (#2195).
+## Approve on a card that mentions a link code
+
+- Approve on a notification now works when the card has a short word after `talos-link:`, which the notification shows in full. Before, it always failed. A card with a real link code, or anything else the notification hides there, opens in the app instead. Needs the new relay (#1717).
+## A wake-up set before the Mac changes time zone
+
+- When the agent has asked to be woken at a time and your Mac then changes time zone, it is now woken at the right moment, once. Before, flying east woke it hours early and flying west hours late (#2187).
+## Uninstalling the scheduler
+
+- Following the uninstall guide in order now removes the scheduler too. Before, `./uninstall.sh` forgot where Chronos was, so `./uninstall.sh --remove-chronos` failed and the scheduler kept running every five minutes (#2208). The setup kit is now 1.2.8-cli.
+## Notes in a folder named briefs or examples
+
+- Memory search now finds notes you keep in a folder of your own named `briefs` or `examples`. Before, it left out every folder with either name and could say nothing was recorded. The shipped examples, the daily briefs and anything in a `personal` folder still stay out. The setup kit is now 1.2.8-cli (#2193).
+## Turning on notifications from Home
+
+- In a browser or the Home Screen web app, if "Turn on notifications" on Home fails, the card now stays, says so and lets you try again. If you refuse the browser's prompt, it says notifications are blocked and where to turn them back on. Before, the card disappeared as if it had worked (#2238).
+## Photos the browser cannot open
+
+- A photo your browser cannot draw, such as a HEIC in Chrome, no longer makes your Mac send the file again each time the thread opens. Talos now says it couldn't open the photo here, with Retry, and no longer blames your Mac. A photo or voice note that failed because the network dropped loads again by itself when the network is back (#1926).
+## Your agent no longer thinks your name is "You"
+
+- Until you set your name in Settings, your agent is told no name for you. Before, every new session told it your name was "You", even if you had given your name in chat. The setup kit is now 1.2.8-cli (#2239).
+## Opening an old app view
+
+- Try again on an app view from more than about a week ago now waits for your Mac to send the app's page back, then loads it. Before, it reloaded at once and failed again. If your Mac is offline or doesn't answer, the card says so (#2250).
+## The setup offer after "not now"
+
+- If you say "not now" to the setup interview, your agent offers it once more after a week and then stops. Before, the offer came back every week until you said no. You can still start setup at any time from Settings → Agent (#2241).
+- The setup kit is now version 1.2.8-cli (was 1.2.7-cli), so existing agents take this change.
+
+## Deliveries from Slack and other hooks
+
+- Requests to a paused connection are now stored as one counted line a minute. Before, each one added a line, even without a valid signature, so anyone with the hook address could fill the relay's database. They still do not count in the 24-hour total (#2123).
+
+## When a usage limit is reached
+
+- When your Claude usage limit is reached, Main still says so if a background task finishes in the same turn. Before, that could turn the message into "Claude wants a short pause" (#2046).
+
+## Secrets in logs and reports
+
+- A passphrase typed after `ssh-keygen -N` or `-P` is now hidden in more places, and the port flag of `scp`, `sftp` and `rsync` after it is no longer cut. Before, one stray quote or apostrophe on the line, a `|` or `;` inside brackets or `$( )`, an empty `\"\"` value, a third `-N`/`-P`, a quoted value with an escaped quote, or a blank line before the value left a passphrase readable in a log or report, while `ssh-keygen ... && scp -P 2222 ...` lost the scp port. Talos now cuts every `-N` and `-P` value on the line except the port of a following `scp` or `sftp` and the `-P` of a following `rsync`, and when it cannot tell where a quote ends it cuts rather than shows; another tool's `-P` after a separator is cut as before, and a word like `-Prod` inside a quoted comment may be cut. A crafted long log line can no longer slow the report down. Fixes #2019.
+- A key made of letters and digits with a slash in it is now also hidden when the slash is written as `\/` (JSON) or `%2F`, and when a plus sign is written `%2B`, as `encodeURIComponent` does. Before, the escape ended the run and most of the key stayed readable. Part of #2080: the form inside a URL path and the forms nested inside other JSON are still open.
+
+## Undo points and hard-linked files
+
+- Talos now also checks a file by name right before opening it for an undo point, so a hard link to a file outside the folder can't slip past the check by being removed at that moment; a file that has a second name, or keeps changing over three tries, is left out and named on the card (#2118). Undo is switched off for now, so for undo this counts once it's back. Correction to 0.1.42: it said an agent kept in the sandbox could get a file it may not read this way. With the extra lock on, a session's shell on a Mac can't make such a link, so these checks guard against links made some other way.
+- The same check now covers the other places where Talos reads a file for you: a file a thread session sends, the file viewer, memory notes, a thread's AGENTS.md, and the settings and MCP files Talos updates in an agent folder. An ordinary save at that moment is tried again in the viewer, notes, AGENTS.md and settings files; a settings file saved a moment later, while Talos checks where it is, is left as it is and Talos says so (#2118).
+- The wiki import is covered too: it now checks where the file it opened really is, and that it had one name throughout (#2118).
+
+## Talos runs on the Mac only
+
+- The install guides no longer describe Linux or Windows: Talos runs on macOS only. Your phone or browser works as before.
+- Talos no longer reads a `claude-oauth-token` file in its own folder. Talos never made this file on a Mac, but one you put there by hand used to work. If you did that, sign in with `claude auth login` instead and delete the file; until you do, Talos may use a different account or say you're not signed in.
+## Chronos file triggers
+
+- A job that watches a folder no longer runs again for old files after the folder was empty or missing for a while, such as an unplugged disk or a sync app that empties and refills it. Chronos remembers the files that left, up to 5,000 per trigger (#1846).
+## Run now just after midnight
+
+- If a late-evening job has not run yet, Run now or a late timer just after midnight now runs that job once. Before, it could run twice and then skip the next night (#1799).
+
+## Needs you goes away once you answer
+
+- When Talos marks a thread as needing you, your reply in that thread now takes it off Needs you on all your devices, and so does Mark done on its row. Before, the thread and the number stayed after you had dealt with it. If Talos asks again after your reply, it comes back (#2164).
+
 ## The Mac app says version 0.1.44
 
 - "Undo to here" is switched off for now, because we kept finding cases where undo could lose work. The menu item is gone and Talos saves no new undo points. If an undo card is still open, approving it changes nothing: the card closes and says undo is off. In 0.1.42 undo could delete files for good that Talos had never saved. In 0.1.42 and 0.1.43, in a folder that isn't a Git repo but has one inside it, it could also take newer commits off that repo's branch. Nothing is deleted by switching it off: your files and the undo points already saved stay where they are. When undo comes back, it will only use points saved from then on (#2182, #2314).
@@ -24,7 +383,6 @@
 - Tapping a notification now opens the thread in a Talos window. Before, if a published page or a media tab was open, that tab came to the front and the thread never opened (#1853).
 - After you send a command that opens a menu, such as /config, Talos now waits up to about 3 seconds for the menu. While it is open, the next command is refused. Before, the next command could be typed into the menu as it opened (part of #1947).
 - Talos now supports only the Mac. Three terminal commands are gone: `talos-app supervise attach`, `talos-app supervise threads` and `talos-app update-check`.
-
 ## The Mac app says version 0.1.42
 
 - Saving an undo point in a Git folder no longer runs `git add`. Before, a filter set in the repository's own config (`.git/config` with `.gitattributes`) ran each time a point was saved, so an agent kept in a sandbox could get a command run outside it a turn later. Talos now reads each file itself, once, and writes Git's objects from exactly those bytes; no filter, hook or file system monitor of the repository runs (#2107).
@@ -1828,7 +2186,7 @@ Set `main.runtime` in `supervisor.json` to `sdk` to use the SDK, or `cli` for th
 - Press Approve on a card's notification and it is approved: every kind and risk, high-risk and send cards included. The phone asks to be unlocked, and Talos stays closed.
 - The notification shows the card's words, cut if they do not fit. Your tap approves the whole card.
 - The first time, open Talos once so the phone can set up its key. Nothing expires; revoking the device turns it off. Message text must be on, and Talos opened within the last 30 days.
-- Still answered in the app: menu cards, screen-access consent, a permission-mode change, cards that run Talos commands, an offer to send a turn again, a session error, a peer address, a Slack reply as the bot, and a permission prompt with a repeated request id (it has no Allow anywhere).
+- Still answered in the app: menu cards, screen-access consent, a permission-mode change, cards that run Talos commands, an offer to send a turn again, a session error, a peer address, a Slack reply as the bot, a permission prompt with a repeated request id (it has no Allow anywhere), and a card with words the notification hides because they may be a link code.
 - Needs the new relay, Mac app and iPhone app.
 ## An HTML report the agent sends now opens
 

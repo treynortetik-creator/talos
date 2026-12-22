@@ -246,6 +246,7 @@ async function playingAt49(mode: Mode = 'ok', heal: Heal = 'never') {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 410 })) // the relay dropped the file
   vi.mocked(recordAudioTrace).mockClear()
   localStorage.clear()
   __resetAudioForTests()

@@ -1,7 +1,9 @@
 // The sign-in card: Claude's link, a box for the code and Send. The code goes in the card's signed edit and nowhere else.
+
 import { bindingFrom, type CardT, composeSignInCard, editedHash, SIGNIN_CODE_FIELD } from '@talos-app/protocol'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
 const NOW = Date.now()
@@ -51,7 +53,7 @@ describe('the sign-in card', () => {
     const resolve = vi.spyOn(client, 'resolveCard')
     fireEvent.change(box(), { target: { value: `  ${CODE}\n` } })
     expect(send().disabled).toBe(false)
-    fireEvent.click(send())
+    fireEvent.click(armed(send()))
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
     const edited = { fields: [{ key: SIGNIN_CODE_FIELD, value: CODE }] }
     expect(resolve).toHaveBeenCalledWith(card.id, {

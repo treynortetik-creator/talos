@@ -2,7 +2,7 @@ import { dialogOf, READINESS_FEATURE, type ReadinessReport } from '@talos-app/pr
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import { hostWords, LINUX_PAIR, MAC_PHONE_LINK, PAIR_WAYS, PC_PAIR, useHost } from '../../lib/hostWords.ts'
+import { hostWords, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { getPlatform } from '../../lib/platform.ts'
 import { Button } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
@@ -107,11 +107,7 @@ export function WelcomeScreen() {
         signIn={signin}
         onStart={start}
       />
-      {pairHelp && (
-        <p className="text-sm">
-          {host === 'mac' ? MAC_PHONE_LINK : host === 'windows' ? PC_PAIR : host === 'linux' ? LINUX_PAIR : PAIR_WAYS}
-        </p>
-      )}
+      {pairHelp && <p className="text-sm">{host === 'mac' ? MAC_PHONE_LINK : PAIR_WAYS}</p>}
       {!pinned && (
         <Link className="underline" to="/enroll">
           Pair this device

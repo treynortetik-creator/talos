@@ -5,7 +5,7 @@
 // rule), so no value here ever reaches an argv of its own.
 // The MCP allow list (worker-mcp.ts, the Mac's WorkerMcp): with one, the launch is strict (only the generated config, the
 // connectors and Chrome off); without one, a worker gets the agent folder's servers or the given --mcp-config, as before.
-import { lstatSync, realpathSync } from 'node:fs'
+import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   AUTO_CONTINUE_AT_LIMIT_DEFAULT,
@@ -28,7 +28,6 @@ import {
 } from '../claude-env.ts'
 import { type OsSandboxPieces, withOsSandbox } from '../guards/os-sandbox.ts'
 import { readMcpOff, withMcpOff } from '../mcp-off.ts'
-import { realFileSync } from '../real-file.ts'
 import { pathIssue } from '../secrets/platform.ts'
 import { COMPACT_WINDOW_ENV, compactWindowEnv } from './compact-window.ts'
 import {
@@ -42,7 +41,6 @@ import { preToolInto } from './pretool-hook.ts'
 import { SHELL_STEERING_ENV, SHELL_STEERING_PREFIXES, shellSteeringKey } from './shell-steering.ts'
 import {
   HOOK_LANG,
-  rootedStateScript,
   STATE_HOOK_CLEAN_LINE,
   shq,
   threadStateHookCommand,
@@ -51,11 +49,10 @@ import {
 import { hookStateFile, stateRuleSpot } from './thread-state-seed.ts'
 import { addAlwaysAllow, allowProblem, guardsAllowRules, workerAllowRules } from './worker-allow.ts'
 import { hookSharedState, STATE_HOOK, workerHookDir } from './worker-hook.ts'
-import { QUIET_NOTICE_SETTINGS, WORKER_SETTINGS_KEYS } from './worker-quiet-settings.ts'
+import { QUIET_NOTICE_SETTINGS } from './worker-quiet-settings.ts'
 
 export {
   HOOK_LANG,
-  rootedStateScript,
   SHELL_STEERING_ENV,
   SHELL_STEERING_PREFIXES,
   STATE_HOOK_CLEAN_LINE,
@@ -93,7 +90,6 @@ import {
   fenceMissing,
   fenceSafe,
   fileRules,
-  guardsPath,
   INSTRUCTION_PLUGINS,
   type MainCeiling,
   modeOf,
@@ -183,7 +179,7 @@ export type WorkerInputs = {
   agentDir: string
   /**
    * The PermissionRequest hook the session's settings run: its script and the python3 that runs it, both absolute (worker-hook.ts).
-   * `state` (HookPlace.state): the thread-state hook is there (staged beside it, or in root's release on a Talos distro), so the settings run it.
+   * `state` (HookPlace.state): the thread-state hook is there (staged beside it), so the settings run it.
    */
   permissionHook: { script: string; python: string; state?: unknown }
   /** The thread's folder; null = the agent folder. */
@@ -209,8 +205,6 @@ export type WorkerInputs = {
   main: MainCeiling
   /** The MCP allow list's plan (worker-mcp.ts); absent or null = no list, the launch as before. */
   mcp?: WorkerMcpPlan | null
-  /** A Talos distro: the hook runs root's file in place (HookFixed.rooted), and the guards may not bring hooks. */
-  rooted?: boolean
   /** The owner's home folder: the hook's HOME (else the login environment's). */
   userHome?: string
   /** Deny rules for the Claude Code settings files a session must not edit (settingsFileDenyRules, worker-policy.ts). */
@@ -282,19 +276,10 @@ export type Trusted = {
   /** The supervisor's own read: the session's real folder is the agent folder (`isAgentFolder`). Absent: not known. */
   inAgentFolder?: boolean
   /**
-   * A Talos distro (rooted-kit.ts rootedHookDir): the permission hook the settings run must be root's own file under this folder,
-   * never a copy (Fable R2-3). Absent or null: a box that is no Talos distro.
+   * The supervisor's own call (the planner's, which knows the folder): the project-server approval must then be exact for the
+   * folder (checkProjectMcpApproval). Absent: the builder's internal call, where present must be exact and absent is allowed.
    */
-  rootedHookDir?: string | null
-  /** With rootedHookDir: the hook's script and the whole command the supervisor built for it (workerHookFixed). */
-  /** The thread-state script the settings must run (a Talos distro: root's, in its release). Absent: the copy staged in the Talos home. */
-  stateScript?: string
-  rootedHook?: {
-    script: string
-    command: string
-    statusLine: string
-    state?: { python: string; fixed: HookFixed; agentDir: string; board?: string | null } | null
-  } | null
+  exactProjectMcp?: boolean
 }
 
 /** The only permission flags a worker may carry: the ones Main's own launch can have, each one argv element. */
@@ -326,11 +311,6 @@ export type HookFixed = {
   folder?: string
   folderHooksCount?: boolean
   memory?: boolean
-  /**
-   * A Talos distro (rooted-kit.ts): the hook runs root's file in place, reads no cache from the talos user's home, and a hook
-   * file that is gone (an "Update the kit" removed its release) denies the prompt with words, never lets it wait unseen (Fable R3).
-   */
-  rooted?: boolean
 }
 
 /**
@@ -380,87 +360,13 @@ export function permissionHookCommand(script: string, python: string, fixed: Hoo
     `TALOS_APP_WORKER_THREAD=${shq(fixed.thread)}`,
     'TALOS_APP_PERM_HOOK_SOURCE=worker',
     ...check,
-    ...(fixed.rooted ? ['TALOS_APP_HOOK_ROOTED=1'] : []),
     ...HOOK_PASS_ENV.map((k) => `${k}="\${${k}-}"`),
   ]
-  const line = fixed.rooted ? HOOK_CLEAN_LINE_ROOTED : HOOK_CLEAN_LINE
-  return `f=${shq(script)}; exec /usr/bin/env -i ${set.join(' ')} /bin/sh -c ${shq(line)} "$f" ${shq(python)}`
+  return `f=${shq(script)}; exec /usr/bin/env -i ${set.join(' ')} /bin/sh -c ${shq(HOOK_CLEAN_LINE)} "$f" ${shq(python)}`
 }
-
-/** What a rooted session's prompt gets when root's hook file is gone: a deny that says why, never a silent wait at the terminal. */
-export const ROOTED_HOOK_GONE = JSON.stringify({
-  hookSpecificOutput: {
-    hookEventName: 'PermissionRequest',
-    decision: {
-      behavior: 'deny',
-      message:
-        "Talos's kit was updated while this thread's session was running, so this request could not reach your phone: restart the thread's session from the app, then ask again.",
-    },
-  },
-})
-/** HOOK_CLEAN_LINE for a rooted session: a missing hook file prints ROOTED_HOOK_GONE instead of exiting quietly. */
-export const HOOK_CLEAN_LINE_ROOTED = `[ -f "$0" ] || { printf '%s\\n' ${shq(ROOTED_HOOK_GONE)}; exit 0; }; exec "$1" -I -S "$0"`
 
 /** The line the clean second shell runs: `$0` the copy, `$1` the interpreter (the Mac's WorkerHook.cleanLine, word for word). */
 export const HOOK_CLEAN_LINE = '[ -f "$0" ] || exit 0; exec "$1" -I -S "$0"'
-
-/**
- * Rooted mode (Fable R2-3, R3-1): the settings' hooks are exactly one PermissionRequest entry running exactly `command`, the one
- * the supervisor built itself from root's `script` (never read from the spec); `script` is its own real path under root's
- * releases folder `dir`; and permissions only narrow (deny, ask). No other hook event, no second entry, no other command.
- */
-export function rootedHookOnly(
-  settings: Json,
-  r: {
-    dir: string
-    script: string
-    command: string
-    statusLine: string
-    /** The active verified release has the thread-state files: what the validator derives the state hooks from. Null or absent: none. */
-    state?: { python: string; fixed: HookFixed; agentDir: string; board?: string | null } | null
-  },
-): void {
-  const no = (code: WorkerSpecError, detail: string): never => {
-    throw new WorkerSpecRefused(code, detail)
-  }
-  const bad = (why: string): never =>
-    no('forbidden_env', `the permission hook ${why}; it must be root's own, under ${r.dir}`)
-  let real = ''
-  try {
-    // a FILE: resolved by walking its path (realFileSync), never by realpath, which on a Mac may answer with another of a
-    // hard-linked file's names. A second name of root's sealed hook elsewhere (a hard link in the talos user's home) changes
-    // nothing here: the script is checked by the name it was found under, and its bytes are root's inode, checked root's
-    // and read-only by the release check (worker-hook.ts checkRelease), which no other name can write through.
-    real = realFileSync(r.script)
-  } catch {}
-  if (!real || real !== r.script || !real.startsWith(`${r.dir}/`)) bad(`script ${r.script} is not root's file`)
-  for (const k of Object.keys(settings))
-    if (!WORKER_SETTINGS_KEYS.has(k)) no('forbidden_env', `the settings key ${k} on a Talos distro`)
-  if (settings.disableSkillShellExecution !== true) no('forbidden_env', 'disableSkillShellExecution')
-  const line = { type: 'command', command: r.statusLine, padding: 0 }
-  if (JSON.stringify(sortKeys(settings.statusLine ?? null)) !== JSON.stringify(sortKeys(line)))
-    no('forbidden_env', 'the status line is not the one Talos built')
-  const want: Json = { PermissionRequest: [{ hooks: [{ type: 'command', timeout: 3600, command: r.command }] }] }
-  // the whole table, matchers and timeouts too: the state hooks only when the active release has them, from root's own file
-  if (r.state)
-    Object.assign(
-      want,
-      threadStateHookEntries(
-        rootedStateScript(r.script),
-        r.state.python,
-        r.state.fixed,
-        r.state.agentDir,
-        r.state.board ?? undefined,
-      ),
-    )
-  if (JSON.stringify(sortKeys(settings.hooks ?? null)) !== JSON.stringify(sortKeys(want)))
-    bad('settings run hooks other than the one Talos built')
-  const p = settings.permissions
-  if (p !== undefined && (p === null || typeof p !== 'object' || Array.isArray(p))) no('forbidden_env', 'permissions')
-  for (const k of Object.keys((p ?? {}) as Json))
-    if (!NARROWING_PERMISSION_KEYS.has(k)) no('forbidden_env', `permissions.${k} on a Talos distro`)
-  if ((p as Json | undefined)?.disableAutoMode !== 'disable') no('forbidden_env', 'permissions.disableAutoMode')
-}
 
 /** `settings` with the thread-state hook under hooks.SessionStart and hooks.PreCompact, next to the hooks already there. */
 export function withThreadStateHooks(settings: Json, i: WorkerInputs, script: string): Json | null {
@@ -509,30 +415,12 @@ export function workerHookFixed(i: WorkerInputs): HookFixed {
     // the folder the hook reads again at every prompt; the agent folder's own hooks are the kit's
     folder: i.cwd ?? i.agentDir,
     folderHooksCount: i.cwd !== null,
-    ...(i.rooted ? { rooted: true } : {}),
-  }
-}
-
-/** The guards' file is there in any form (a link or a folder included): only "no such file" is absent. */
-function guardsPresent(talosHome: string): boolean {
-  try {
-    lstatSync(guardsPath(talosHome))
-    return true
-  } catch (e) {
-    return (e as NodeJS.ErrnoException).code !== 'ENOENT'
   }
 }
 
 /** The status line command the worker's settings run (the plan-usage recorder), from the supervisor's own values. */
 export const workerStatusLineCommand = (i: WorkerInputs): string =>
   usageRecorderCommand(i.permissionHook.python, workerUsagePath(i.talosHome, i.threadId))
-
-/**
- * The permission keys a rooted session's settings may carry: deny and ask only narrow, and defaultMode is the mode the supervisor
- * set from Main's, held to Main's ceiling by validateSpec's own check; disableAutoMode is the supervisor's own "disable" (and
- * must be). Anything else (allow, additionalDirectories) is refused.
- */
-const NARROWING_PERMISSION_KEYS = new Set(['deny', 'ask', 'defaultMode', 'disableAutoMode'])
 
 /** `settings` with the permission hook under hooks.PermissionRequest, next to the hooks already there; another shape is left. */
 export function withPermissionHook(settings: Json, script: string, python: string, fixed: HookFixed): Json {
@@ -545,7 +433,7 @@ export function withPermissionHook(settings: Json, script: string, python: strin
   const entries = Array.isArray(hooks.PermissionRequest) ? [...hooks.PermissionRequest] : []
   entries.push({ hooks: [{ type: 'command', timeout: 3600, command: permissionHookCommand(script, python, fixed) }] })
   hooks.PermissionRequest = entries
-  if (!fixed.rooted) preToolInto(hooks, fixed) // the PreToolUse record the permission hook looks its call up by (not on a Talos distro)
+  preToolInto(hooks, fixed) // the PreToolUse record the permission hook looks its call up by
   return { ...settings, hooks }
 }
 
@@ -693,14 +581,6 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     readMcpOff(i.talosHome),
   )
   if (connectorsOff(mcp)) settings.disableClaudeAiConnectors = true
-  // on a Talos distro the guards' file is the talos user's, whatever it holds: a hook (its PreToolUse one can answer "allow"), an
-  // allow rule, or a defaultMode, which also sets Main's ceiling (so "held by the ceiling" would be circular). Present at all:
-  // refused, naming the file, never dropped unseen and never read (Fable R3-1, R4-1).
-  if (i.rooted && guardsPresent(i.talosHome))
-    return no(
-      'forbidden_env',
-      `the guards file ${guardsPath(i.talosHome)} is there, and a thread session on this PC cannot run with it beside Talos's own permission hook; remove it with: talos-app install-guards --remove`,
-    )
   // the optional guards ride in the same file, since Claude Code takes one --settings
   const guarded = withGuards(settings, i.talosHome)
   if (!guarded) return no('guards_unreadable', 'talos-app install-guards ran but its settings file cannot be read')
@@ -742,18 +622,13 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   }
   // the thread-state hook (its own live state file, put back at every boundary) and the one edit it lets the session make
   let withState: Json = { ...fenced, permissions: perms }
-  if (i.permissionHook.state && !i.rooted) {
+  if (i.permissionHook.state) {
     const added = addThreadState(withState, perms, i, join(workerHookDir(i.talosHome), STATE_HOOK))
     if (typeof added === 'string') return no('fence_unmergeable', added)
     withState = added
-  } else if (i.permissionHook.state && i.rooted) {
-    // a Talos distro: the same two hooks from root's release, and nothing else (no allow rule: rooted settings only narrow)
-    const hooked = withThreadStateHooks(withState, i, rootedStateScript(i.permissionHook.script))
-    if (!hooked) return no('fence_unmergeable', 'the settings hooks cannot take the thread-state hook')
-    withState = hooked
   }
-  // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover (never on a Talos distro)
-  const alwaysWhy = i.rooted ? null : addAlwaysAllow(perms, i) // the extra lock filters the stored rules inside
+  // the thread's stored Always allow rules, as Claude Code's own rule strings: its engine decides what they cover
+  const alwaysWhy = addAlwaysAllow(perms, i) // the extra lock filters the stored rules inside
   if (alwaysWhy) return no('fence_unmergeable', alwaysWhy)
   // the status line records the session's plan-usage reading for the hub (protocol usage-readings.ts), run by the hook's python3;
   // it takes the place of any other status line, which a thread session outside the agent folder does not load anyway
@@ -769,7 +644,7 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
   }
   // Talos's own project server, no other, and only where the folder is the agent folder (approval is by name: see worker-mcp-spec.ts)
   const inAgentFolder = isAgentFolder(cwd, i.agentDir)
-  if (!i.rooted && inAgentFolder) settings = projectMcp.apply(settings)
+  if (inAgentFolder) settings = projectMcp.apply(settings)
   // the opt-in OS sandbox rides in the same file (the switch is on: the supervisor built it for this start)
   if (i.osSandbox) settings = withOsSandbox(settings, i.osSandbox)
   // an MCP server of the thread folder the owner has not approved there is not launched
@@ -794,7 +669,6 @@ export function buildWorkerSpec(i: WorkerInputs): WorkerSpec {
     outsideAgentFolder: i.cwd !== null && i.settingSources !== undefined,
     inAgentFolder,
     osSandbox: i.osSandbox ?? null,
-    ...(i.rooted ? { stateScript: rootedStateScript(i.permissionHook.script) } : {}),
     ...(i.autoContinueAtLimit === undefined ? {} : { autoContinueAtLimit: i.autoContinueAtLimit }),
     allow: workerAllowRules(i),
   })
@@ -905,7 +779,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
   // leave Main's state to Main only then): neither without the other
   const stateCmd = (event: string, mode: string) => {
     const list = (settings.hooks as Json | undefined)?.[event]
-    const script = trusted.stateScript ?? join(workerHookDir(home), STATE_HOOK)
+    const script = join(workerHookDir(home), STATE_HOOK)
     return (
       Array.isArray(list) &&
       list.some((e) =>
@@ -921,20 +795,7 @@ export function validateSpec(spec: WorkerSpec, trusted: Trusted): void {
   if (stateVar !== undefined && stateVar !== '1') no('forbidden_env', THREAD_STATE_ENV)
   if ((stateVar === '1') !== stateRegistered)
     no('forbidden_env', `${THREAD_STATE_ENV} must be set exactly when the settings run the thread-state hook`)
-  if (trusted.rootedHookDir) {
-    if (!trusted.rootedHook) no('forbidden_env', 'the permission hook is not root’s')
-    rootedHookOnly(settings, {
-      dir: trusted.rootedHookDir,
-      ...(trusted.rootedHook as { script: string; command: string; statusLine: string }),
-      state: trusted.rootedHook?.state ?? null,
-    })
-  }
-  projectMcp.check(
-    settings,
-    trusted.rootedHookDir === undefined ? undefined : trusted.rootedHookDir !== null,
-    trusted.inAgentFolder,
-    no,
-  )
+  projectMcp.check(settings, trusted.exactProjectMcp, trusted.inAgentFolder, no)
   // a setting that switches every hook off drops the guards' hook and the permission relay: wider than Main
   if (settings.disableAllHooks !== undefined && settings.disableAllHooks !== false) no('escalation', 'disableAllHooks')
   const plugins = (settings.enabledPlugins ?? {}) as Json

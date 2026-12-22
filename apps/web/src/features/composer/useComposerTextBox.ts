@@ -12,7 +12,15 @@ import { PHONE_QUERY } from '../phone/PhoneChrome.tsx'
 import { FOLLOW_NEW_TEXT } from '../threads/jumpToLatest.ts'
 import { followsInsert } from './followInsert.ts'
 
-function resizeBox(ta: HTMLTextAreaElement) {
+export const MAX_LINES = 6
+
+/** Sizes the box to its text: one line, up to MAX_LINES, then it scrolls. Exported for the tests. */
+export function resizeBox(ta: HTMLTextAreaElement) {
+  // Measuring needs the height cleared. Held at its current height, the card keeps the space it had meanwhile, so the thread
+  // above is not given the room back and asked to take it again within one keystroke (its last message would move).
+  const card = ta.closest<HTMLElement>('.composer-card')
+  const held = card?.getBoundingClientRect().height ?? 0
+  if (card && held > 0) card.style.minHeight = `${held}px`
   ta.style.height = 'auto'
   const cs = getComputedStyle(ta)
   const line = Number.parseFloat(cs.lineHeight)
@@ -22,8 +30,20 @@ function resizeBox(ta: HTMLTextAreaElement) {
   // rounded to 44 on one load and 45 on the next (by where the box sat), so the composer, and the thread above it, moved
   // by a pixel between loads.
   const sh = ta.scrollHeight
-  const oneLine = sh - pad < lineH * 1.5
-  ta.style.height = `${oneLine ? Math.floor(lineH + pad) : Math.min(sh, 6 * lineH + pad)}px`
+  // An empty box on a phone is one line however long its placeholder is (a long agent name at the largest text size wraps it).
+  const phoneLine =
+    ta.value === '' &&
+    (ta.closest('.composer-root[data-inline]') !== null ||
+      ta.ownerDocument.documentElement.hasAttribute('data-kb-compact'))
+  const oneLine = phoneLine || sh - pad < lineH * 1.5
+  ta.style.height = `${oneLine ? Math.floor(lineH + pad) : Math.min(sh, MAX_LINES * lineH + pad)}px`
+  if (card) card.style.minHeight = ''
+}
+
+/** What the wrapping depends on: the box's width and its type. Same signature, same wrapping, nothing to measure. */
+function wrapSignature(ta: HTMLTextAreaElement) {
+  const cs = getComputedStyle(ta)
+  return `${ta.getBoundingClientRect().width}|${cs.lineHeight}|${cs.fontSize}|${cs.paddingTop}|${cs.paddingBottom}`
 }
 
 export function useComposerTextBox(o: {
@@ -48,13 +68,29 @@ export function useComposerTextBox(o: {
     drawnValue.current = ta.value
   }, [text])
 
-  // Entering or leaving the inline row changes the wrapping without changing the draft.
+  // The layout, the box's width or the text size changes the wrapping without changing the draft: measure again. Only when
+  // the width or the type really changed, so the height this sets (which resizes the box too) cannot start another round.
   useLayoutEffect(() => {
     const ta = taRef.current
     if (!ta) return
-    const observer = new MutationObserver(() => resizeBox(ta))
-    observer.observe(ta.ownerDocument.documentElement, { attributeFilter: ['data-kb-compact'] })
-    return () => observer.disconnect()
+    let seen = wrapSignature(ta)
+    const remeasure = () => {
+      const now = wrapSignature(ta)
+      if (now === seen) return
+      seen = now
+      resizeBox(ta)
+    }
+    const doc = ta.ownerDocument
+    const attrs = new MutationObserver(remeasure)
+    attrs.observe(doc.documentElement, { attributeFilter: ['data-kb-compact', 'data-kb', 'style', 'class'] })
+    const widths = typeof ResizeObserver === 'function' ? new ResizeObserver(remeasure) : null
+    widths?.observe(ta)
+    doc.defaultView?.addEventListener('resize', remeasure)
+    return () => {
+      attrs.disconnect()
+      widths?.disconnect()
+      doc.defaultView?.removeEventListener('resize', remeasure)
+    }
   }, [taRef])
 
   // Dictation and accessibility tools can change the box without a React event. The element is the truth: read it.

@@ -400,7 +400,7 @@ export const SchedulerHealth = z.strictObject({
     version: z.string().max(20).nullable(),
     api: z.number().int().nullable(),
   }),
-  tz: IanaZone, // the SCHEDULER's zone; the app labels times when it differs from config.timezone
+  tz: IanaZone, // the SCHEDULER's zone; the app labels times when the device's clock shows another time
   host_label: z.string().max(64), // the Mac's ComputerName, sanitized
   session_runner: z.enum(['talos', 'hook', 'unknown']),
   paused_all: z.boolean(),

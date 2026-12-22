@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   ACT_QUEUE_MAX_MS,
   type ActBodyT,
+  actCertAppOnly,
   b64urlDecode,
   buildApnsBody,
   buildPushPayload,
+  CARD_KINDS,
   cardNotice,
   checkGrant,
   checkNativeAct,
@@ -334,6 +336,83 @@ describe('what a card notification shows, and what Approve is bound to', () => {
     expect(n.complete).toBe(true)
     for (const part of ['Archive old drafts', 'Moves 12 drafts', 'Folder: Drafts', 'Count: 12', 'Button: Archive'])
       expect(n.text).toContain(part)
+  })
+  describe('a card with `talos-link:` in it', () => {
+    const REAL = `talos-link:relay.example.com/cn_${'A'.repeat(22)}/${'B'.repeat(43)}`
+    const HIDDEN = [
+      REAL,
+      `(${REAL}).`,
+      REAL.toUpperCase(),
+      `talos-link:${'B'.repeat(43)}`,
+      `talos-link:${'B'.repeat(17)}`,
+      `talos-link:cn_${'A'.repeat(22)}`,
+      'talos-link:;rm$IFS-rf$IFS/home/alex/work',
+      'talos-link:a;b',
+      'talos-link:a/b',
+      'talos-link:$(b)',
+      'talos-link:evil.example.com',
+      'talos-link:a\u200bb',
+      'talos-link:talos-link:abc',
+      `talos-link:ok ${REAL}`,
+      `talos-link:[redacted] ${REAL}`,
+    ]
+    const SHOWN_WORDS = [
+      'talos-link:abc123def456',
+      'talos-link:rm talos-link:-rf talos-link:Documents',
+      'talos-link: spaced',
+      'talos-link:',
+      'talos-link:[redacted]',
+      'talos-link:[redacted];ls',
+      'TALOS-LINK:abc.',
+      '"talos-link:abc"',
+    ]
+    const places = (text: string) => [
+      { ...base, title: text },
+      { ...base, summary: text },
+      { ...base, body: text },
+      { ...base, warning: text },
+      { ...base, primary_label: text },
+      { ...base, destination: [{ label: 'To', value: text }] },
+      { ...base, fields: [{ ...base.fields[0]!, value: text }] },
+      { ...base, fields: [{ ...base.fields[0]!, label: text }] },
+    ]
+    it('hidden words, in any part, kind or payload, leave no Approve for either key', () => {
+      for (const text of HIDDEN) {
+        for (const card of places(text)) {
+          expect(cardNotice(card).complete, text).toBe(false)
+          expect(actCertAppOnly(card), text).toBe(true)
+        }
+        for (const kind of CARD_KINDS)
+          for (const payload of [undefined, { action_rule: { id: 'x' } }]) {
+            const card = { ...base, kind, payload, body: text }
+            expect(cardNotice(card).complete, kind).toBe(false)
+            expect(actCertAppOnly(card), kind).toBe(true)
+          }
+      }
+      expect(cardNotice({ ...base, body: REAL }).text).not.toMatch(/relay\.example|AAAA|BBBB/)
+    })
+    it('hidden words past the cut still leave no Approve', () => {
+      expect(actCertAppOnly({ ...base, body: `${'x'.repeat(3000)} ${REAL}` })).toBe(true)
+    })
+    it('a word that cannot be a code is shown as it is, sealed as hashed, and can be approved', () => {
+      for (const text of SHOWN_WORDS) {
+        const n = cardNotice({ ...base, body: text })
+        expect(n.text).toContain(text)
+        expect(n.complete, text).toBe(true)
+        expect(actCertAppOnly({ ...base, body: text }), text).toBe(false)
+        expect(richContentFor({ kind: 'card', text: n.text }).b).toBe(n.text)
+      }
+    })
+    it('seals the hashed words wherever the cut falls', () => {
+      for (const text of [...HIDDEN, ...SHOWN_WORDS])
+        for (let pad = 1050; pad <= 1200; pad++) {
+          const n = cardNotice({ ...base, body: `${'x'.repeat(pad)} ${text} ${'y'.repeat(200)}` })
+          expect(richContentFor({ kind: 'card', text: n.text }).b, `${pad} ${text}`).toBe(n.text)
+        }
+    })
+    it('a reply keeps the strict rule: whatever follows is hidden', () => {
+      expect(richContentFor({ kind: 'reply', text: 'talos-link:abc123def456' }).b).toBe('talos-link:[redacted]')
+    })
   })
   it('changes the hash when ANY shown part changes (destination, body, field, button)', () => {
     const h = shownHash(cardNotice(base).text)

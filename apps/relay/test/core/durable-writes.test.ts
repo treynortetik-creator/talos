@@ -142,6 +142,32 @@ describe('an inbox change from the app is acked only after the inbox row is writ
     expect(other.rec.of('inbox.update', 'in')).toHaveLength(0)
   })
 
+  it('a late read that waits on the item being new is acked but not stored, and only its sender hears the real state', async () => {
+    relay = await startTestRelay()
+    const k = kit(relay)
+    const a = await k.connectedApp()
+    const b = await k.connectedApp()
+    relay.seedInboxItem('ev3')
+    const done = b.send({ type: 'inbox.update', event_id: 'ev3', state: 'done' })
+    await b.expectFrame('ack', (f) => f.ref === done.id)
+    await a.expectFrame('inbox.update', (f) => f.event_id === 'ev3' && f.state === 'done')
+    const before = relay.runtime.store.maxSeq()
+    const late = a.send({ type: 'inbox.update', event_id: 'ev3', state: 'read', if_state: 'new' })
+    await a.expectFrame('ack', (f) => f.ref === late.id)
+    expect(stateOf(relay, 'ev3')).toBe('done')
+    expect(relay.runtime.store.maxSeq()).toBe(before) // nothing stored
+    expect(relay.runtime.store.seen(`of:${late.id}`)).toBeDefined() // a resend is acked alike
+    // the sender is told where the item stands, before the ack
+    const said = a.rec.of('inbox.update', 'in').filter((f) => f.event_id === 'ev3')
+    const reply = said[said.length - 1]
+    expect(reply).toMatchObject({ state: 'done' })
+    expect(reply).not.toHaveProperty('relay') // a direct answer to this socket, never stored
+    // the other device, which finished it, is told nothing more
+    b.send({ type: 'ping', nonce: 'caught-up' })
+    await b.expectFrame('pong', (f) => f.nonce === 'caught-up')
+    expect(b.rec.of('inbox.update', 'in').filter((f) => f.state === 'read')).toHaveLength(0)
+  })
+
   it('a snooze that is not in the future changes nothing and is refused, not acked', async () => {
     relay = await startTestRelay()
     const app = await kit(relay).connectedApp()

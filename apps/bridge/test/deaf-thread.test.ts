@@ -372,7 +372,8 @@ describe('work for a thread the Mac flagged as deaf falls back now, not at its c
       await r.route(run('r1'))
       expect(got.map((n) => n.meta.message_id)).toEqual(['r1']) // Main has the run now
       await r.route(owner('m1'))
-      expect(store.offer('m1')).toBeDefined() // parked for the owner's choice
+      // parked for the owner's choice, with the screen named as the cause (its card says Restart), not a session that is not running
+      expect(store.offer('m1')?.reason).toBe('deadline_refused')
       expect(got).toHaveLength(1) // the message is not given to Main by itself
       r.close()
     } finally {

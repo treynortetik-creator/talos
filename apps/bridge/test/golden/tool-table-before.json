@@ -482,7 +482,7 @@
       },
       {
         "name": "schedule_propose",
-        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>`, or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
+        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>` (after a line naming the scheduler's zone when you gave a `when`), or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -511,7 +511,7 @@
             },
             "when": {
               "type": "object",
-              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it)"
+              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it). Times are local times in the scheduler's zone, which follows the computer it runs on and can differ from the zone of `local_time`; the answer names that zone and its current time. For \"once\", `at` may also carry an offset or Z. For a wait of minutes or hours (\"in one hour\") add it to `local_time` and keep that offset. For days or weeks (\"in 30 days\") or a time of day (\"at 9\") leave the offset out, since it can be another one by then: if the two zones differ you are told both readings, and nothing is proposed. A one-time job in the past is refused."
             },
             "meta": {
               "type": ["object", "null"],
@@ -1507,7 +1507,7 @@
       },
       {
         "name": "schedule_propose",
-        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>`, or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
+        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>` (after a line naming the scheduler's zone when you gave a `when`), or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -1536,7 +1536,7 @@
             },
             "when": {
               "type": "object",
-              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it)"
+              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it). Times are local times in the scheduler's zone, which follows the computer it runs on and can differ from the zone of `local_time`; the answer names that zone and its current time. For \"once\", `at` may also carry an offset or Z. For a wait of minutes or hours (\"in one hour\") add it to `local_time` and keep that offset. For days or weeks (\"in 30 days\") or a time of day (\"at 9\") leave the offset out, since it can be another one by then: if the two zones differ you are told both readings, and nothing is proposed. A one-time job in the past is refused."
             },
             "meta": {
               "type": ["object", "null"],
@@ -2537,7 +2537,7 @@
       },
       {
         "name": "schedule_propose",
-        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>`, or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
+        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>` (after a line naming the scheduler's zone when you gave a `when`), or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -2566,7 +2566,7 @@
             },
             "when": {
               "type": "object",
-              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it)"
+              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it). Times are local times in the scheduler's zone, which follows the computer it runs on and can differ from the zone of `local_time`; the answer names that zone and its current time. For \"once\", `at` may also carry an offset or Z. For a wait of minutes or hours (\"in one hour\") add it to `local_time` and keep that offset. For days or weeks (\"in 30 days\") or a time of day (\"at 9\") leave the offset out, since it can be another one by then: if the two zones differ you are told both readings, and nothing is proposed. A one-time job in the past is refused."
             },
             "meta": {
               "type": ["object", "null"],
@@ -3617,7 +3617,7 @@
       },
       {
         "name": "schedule_propose",
-        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>`, or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
+        "description": "Propose creating, changing or deleting a scheduled job. This NEVER writes anything: it validates the proposal and shows the owner a card; the bridge saves it only after they approve. Never create cron, launchd or in-session timer jobs yourself. Returns `card c_… pending, expires <ISO>` (after a line naming the scheduler's zone when you gave a `when`), or the scheduler's validation errors with field paths. In a thread's own session you can only propose, change or delete jobs of your own thread: the job runs in this session (it wakes it if parked), and the card goes to this thread.",
         "inputSchema": {
           "type": "object",
           "properties": {
@@ -3646,7 +3646,7 @@
             },
             "when": {
               "type": "object",
-              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it)"
+              "description": "One of {\"type\":\"daily\",\"time\":\"07:30\"} | {\"type\":\"weekdays\",\"time\":\"07:30\"} | {\"type\":\"days\",\"days\":[\"mon\",\"thu\"],\"time\":\"07:30\"} | {\"type\":\"monthdays\",\"days\":[1,15],\"time\":\"07:30\"} | {\"type\":\"once\",\"at\":\"2026-12-24T09:00\"} | {\"type\":\"times\",\"days\":\"weekdays\",\"times\":[\"09:45\",\"12:15\",\"14:45\",\"17:15\"]} (several fire times a day: \"days\" is \"daily\", \"weekdays\" or day names like [\"mon\",\"wed\"]; 1 to 24 times, in order, at least 15 minutes apart; needs a Chronos that supports it). Times are local times in the scheduler's zone, which follows the computer it runs on and can differ from the zone of `local_time`; the answer names that zone and its current time. For \"once\", `at` may also carry an offset or Z. For a wait of minutes or hours (\"in one hour\") add it to `local_time` and keep that offset. For days or weeks (\"in 30 days\") or a time of day (\"at 9\") leave the offset out, since it can be another one by then: if the two zones differ you are told both readings, and nothing is proposed. A one-time job in the past is refused."
             },
             "meta": {
               "type": ["object", "null"],

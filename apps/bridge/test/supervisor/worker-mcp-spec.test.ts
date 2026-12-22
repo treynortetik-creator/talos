@@ -57,16 +57,15 @@ describe('the approval check', () => {
     expect(PROJECT_MCP_APPROVED).toEqual(['talos-app'])
   })
   it('a plain worker in the agent folder must carry it, and in a project folder must not (a hostile .mcp.json names talos-app too)', () => {
-    expect(() => checkProjectMcpApproval(approved, false, true, no)).not.toThrow()
-    expect(() => checkProjectMcpApproval({}, false, true, no)).toThrow(Refused)
-    expect(() => checkProjectMcpApproval({}, false, false, no)).not.toThrow()
-    expect(() => checkProjectMcpApproval(approved, false, false, no)).toThrow(Refused)
+    expect(() => checkProjectMcpApproval(approved, true, true, no)).not.toThrow()
+    expect(() => checkProjectMcpApproval({}, true, true, no)).toThrow(Refused)
+    expect(() => checkProjectMcpApproval({}, true, false, no)).not.toThrow()
+    expect(() => checkProjectMcpApproval(approved, true, false, no)).toThrow(Refused)
   })
-  it('is never another server, and never on a Talos distro', () => {
-    expect(() => checkProjectMcpApproval({ enabledMcpjsonServers: ['talos-app', 'x'] }, false, true, no)).toThrow(
+  it('is never another server', () => {
+    expect(() => checkProjectMcpApproval({ enabledMcpjsonServers: ['talos-app', 'x'] }, true, true, no)).toThrow(
       Refused,
     )
-    expect(() => checkProjectMcpApproval(approved, true, true, no)).toThrow(Refused)
   })
   it('the planner, which does not know the folder, allows it present exactly or absent', () => {
     expect(() => checkProjectMcpApproval(approved, undefined, undefined, no)).not.toThrow()

@@ -74,15 +74,12 @@ describe('Restart scheduler', () => {
     expect(t).not.toContain('checking in again')
   })
 
-  it('on a Windows PC there is no Restart button (the bridge cannot do it there), but the steps stay', () => {
-    mount('tick_missing', ['host/windows'])
-    expect(screen.queryByRole('button', { name: 'Restart scheduler' })).toBeNull()
-    expect(screen.getByTestId('fix-sheet')).toBeTruthy()
-  })
-
-  it('on a Linux computer the button is there', () => {
-    mount('tick_missing', ['host/linux'])
-    expect(screen.getByRole('button', { name: 'Restart scheduler' })).toBeTruthy()
+  it("an older bridge's 'windows' or 'linux' host reads as not known: the button is there", () => {
+    for (const host of ['host/windows', 'host/linux']) {
+      cleanup()
+      mount('tick_missing', [host])
+      expect(screen.getByRole('button', { name: 'Restart scheduler' })).toBeTruthy()
+    }
   })
 
   it('a refusal is shown on the same screen', async () => {
@@ -94,14 +91,14 @@ describe('Restart scheduler', () => {
     await waitFor(() => expect(screen.getByTestId('restart-result').textContent).toContain('launchd would not start'))
   })
 
-  it('on Linux the slow and the update answers say no Mac, in the sheet and in the notice', async () => {
+  it('on a computer not known yet the slow and the update answers say no Mac, in the sheet and in the notice', async () => {
     for (const msg of [
       'Your Mac is slow to answer. The restart may still have worked: check the banner in a minute.',
       "Your Mac didn't answer. If Talos on your Mac is out of date, update it, then try again.",
     ]) {
       cleanup()
       const notices: string[] = []
-      const client = mount('tick_missing', ['host/linux'], { onNotice: (t) => notices.push(t) })
+      const client = mount('tick_missing', [], { onNotice: (t) => notices.push(t) })
       vi.spyOn(client.schedules, 'controlSchedule').mockRejectedValue(
         Object.assign(new Error(msg), { code: 'scheduler_unavailable' }),
       )

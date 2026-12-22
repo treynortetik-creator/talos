@@ -10,8 +10,8 @@
 // wrapper) and Download (/p/<id>/download, only where the relay has that route). The drawing is HtmlFrameCard, the same card a reply's .html file gets. Share stays
 // off until coworker sign-in exists (phase 3).
 import type { PageInfoT, PageRefT } from '@talos-app/protocol'
-import { useEffect, useState } from 'react'
-import { useTalosClient } from '../../lib/client.ts'
+import { useCallback, useEffect, useState } from 'react'
+import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Button } from '../../ui/index.ts'
 import { HtmlFrameCard } from './HtmlFrameCard.tsx'
@@ -37,41 +37,48 @@ export const PAGE_CARD_TEXT = {
   noDownload: 'Downloading this page needs a relay update.',
 } as const
 
-type Info = { state: 'loading' } | { state: 'ready'; page: PageInfoT } | { state: 'missing' } | { state: 'failed' }
-
-function usePageInfo(id: string): Info {
+/**
+ * The relay's answer about page `id`, null until there is one. An ask that failed (the phone woke before its network) is made
+ * again when the relay connection is next ready (`readySeq` moves), so at most once per reconnect. An answer is final: a
+ * deleted page is not asked about again. `ask` must be stable.
+ */
+function useAnswer<T>(id: string, ask: (id: string) => Promise<T>): T | null {
   const client = useTalosClient()
-  const [info, setInfo] = useState<Info>({ state: 'loading' })
+  const readySeq = useTalos((s) => s.readySeq ?? 0)
+  const [answer, setAnswer] = useState<T | null>(null)
+  // `readySeq` when the ask that failed was made: a reconnect while it was still out counts too
+  const [failedAt, setFailedAt] = useState<number | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: attempt is the trigger
   useEffect(() => {
     let live = true
-    setInfo({ state: 'loading' })
-    fetchPage(client, id).then(
-      (p) => live && setInfo(p === 'missing' ? { state: 'missing' } : { state: 'ready', page: p }),
-      () => live && setInfo({ state: 'failed' }),
+    const askedAt = client.store.getState().readySeq ?? 0
+    setAnswer(null)
+    setFailedAt(null)
+    ask(id).then(
+      (a) => live && setAnswer(() => a),
+      () => live && setFailedAt(askedAt),
     )
     return () => {
       live = false
     }
-  }, [client, id])
-  return info
+  }, [client, id, ask, attempt])
+  useEffect(() => {
+    if (failedAt !== null && failedAt !== readySeq) setAttempt((n) => n + 1)
+  }, [failedAt, readySeq])
+  return answer
+}
+
+function usePageInfo(id: string): PageInfoT | 'missing' | null {
+  const client = useTalosClient()
+  return useAnswer(
+    id,
+    useCallback((x: string) => fetchPage(client, x), [client]),
+  )
 }
 
 /** null until the relay has answered (or when it could not): no Download, and nothing said about it. */
-function useDownloadable(id: string): boolean | null {
-  const [can, setCan] = useState<boolean | null>(null)
-  useEffect(() => {
-    let live = true
-    setCan(null)
-    fetchPageDownloadable(id).then(
-      (v) => live && setCan(v),
-      () => {},
-    )
-    return () => {
-      live = false
-    }
-  }, [id])
-  return can
-}
+const useDownloadable = (id: string): boolean | null => useAnswer(id, fetchPageDownloadable)
 
 export function PageCard({
   pageRef,
@@ -86,15 +93,15 @@ export function PageCard({
   className?: string | undefined
 }) {
   const info = usePageInfo(pageRef.page_id)
-  if (info.state === 'missing')
+  if (info === 'missing')
     return (
       <p data-testid="page-missing" className={cn('m-0 text-sm text-text-2', className)}>
         {PAGES_TEXT.missing}
       </p>
     )
   // not yet known, not reachable, or not this thread's: the message's own text is all there is
-  if (info.state !== 'ready' || info.page.thread_id !== threadId) return null
-  return <Card page={info.page} version={pageRef.version} nowMs={nowMs} className={className} />
+  if (!info || info.thread_id !== threadId) return null
+  return <Card page={info} version={pageRef.version} nowMs={nowMs} className={className} />
 }
 
 function Card({

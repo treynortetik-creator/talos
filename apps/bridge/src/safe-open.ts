@@ -18,7 +18,10 @@
 // folder, which can also copy the file, so it is documented in docs/SECURITY.md and not closed here.
 // The caller passes a path that is already fully resolved (no links in it); anything that turns into a link afterwards
 // fails the open instead of being followed.
+// The Nyx wiki import (apps/nyx/src/import/scan.ts, readEntry) cannot import from here and checks its own handle: change
+// both together.
 import {
+  type BigIntStats,
   closeSync,
   constants,
   fstatSync,
@@ -33,7 +36,8 @@ import {
 import { basename, dirname } from 'node:path'
 import { realFileSync } from './real-file.ts'
 
-const O_NOFOLLOW_ANY = 0x20000000
+/** macOS: the open fails on a link in any component of the path. */
+export const O_NOFOLLOW_ANY = 0x20000000
 
 /**
  * Where a macOS handle is, for the check that it is at `resolved`. With one name, or none left (replaced or unlinked since the
@@ -60,12 +64,58 @@ function macWhere(fd: number, resolved: string): string {
   return `${resolved}, or another of its names`
 }
 
+/**
+ * Whether `opened` (the open handle) is the file `look` (an lstat by name, taken right before the open) saw, and it had one
+ * name both times. Checking the handle alone is not enough: a hard link to an outside file, removed after the open, leaves
+ * st_nlink 1. While the outside name exists, a link to it shows 2 or more at the look, and every link() and unlink() moves
+ * the change time. A path that reaches the outside name itself at the look (a folder swapped for a link) shows 1, but a
+ * second real path to the file then takes a link(), which moves the change time too. An ordinary write moves it as well,
+ * so a caller may look again, a few times. Bigint stats only. Limit: a file system that stamps change times coarsely can
+ * give two changes within one tick the same time.
+ */
+export function isSameOneNameFile(look: BigIntStats, opened: BigIntStats): boolean {
+  return (
+    look.isFile() &&
+    opened.isFile() &&
+    look.nlink === 1n &&
+    opened.nlink === 1n &&
+    look.dev === opened.dev &&
+    look.ino === opened.ino &&
+    look.ctimeNs === opened.ctimeNs
+  )
+}
+
+/**
+ * Opens `path` through `open` with a look by name right before it. `oneName` is isSameOneNameFile of that look and the
+ * handle. A false one for a regular file with one name both times may be an ordinary save at that moment, so it is looked
+ * at again, three tries in all. The handle is always returned: the caller keeps its own checks on it, refuses when
+ * `oneName` is false, and closes it. `seen` is the handle's stat from that try, to compare with again after slow work. Throws what the lstat or `open` throws.
+ */
+export function openLooked(path: string, open: () => number): { fd: number; oneName: boolean; seen: BigIntStats } {
+  for (let tries = 1; ; tries++) {
+    const look = lstatSync(path, { bigint: true })
+    const fd = open()
+    let now: BigIntStats
+    try {
+      now = fstatSync(fd, { bigint: true })
+    } catch (e) {
+      closeSync(fd)
+      throw e
+    }
+    const oneName = isSameOneNameFile(look, now)
+    if (oneName || !now.isFile() || look.nlink > 1n || now.nlink > 1n || tries >= 3) return { fd, oneName, seen: now }
+    closeSync(fd)
+  }
+}
+
 /** Test seam: runs after the caller's checks and before the open, i.e. exactly inside the race window. */
 export const openSeam: {
   beforeOpen?: (path: string) => void
   afterOpen?: (path: string) => void
   /** Runs once the handle check has passed, before the caller looks at the handle: the window a link can change in. */
   afterVerified?: (path: string) => void
+  /** Memory notes: runs once the handle has been looked at, before the name is checked again. */
+  afterHandleStat?: () => void
   betweenRechecks?: () => void
 } = {}
 

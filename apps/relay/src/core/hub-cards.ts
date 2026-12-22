@@ -44,6 +44,7 @@ export type CardsCtx = {
   ): StoredFrame | null
   appError(a: AppConn, code: string, message: string, ref?: unknown): void
   sendApp(a: AppConn, frame: Record<string, unknown>): void
+  clearNeedsYou(threadId: string): void
   fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void
   stampForApps(frame: Record<string, unknown>): StoredFrame
   enqueueRow(stamped: StoredFrame, ttlMs: number): void
@@ -203,6 +204,7 @@ export const cardsFrames = {
             after: () => {
               this.afterEnqueue(stamped)
               this.fanOut(forApps)
+              this.clearNeedsYou(act.thread_id)
             },
           }
         }
@@ -223,7 +225,11 @@ export const cardsFrames = {
           shownHash(notice.text, noticeSubtitle(known.thread_id, this.agentConfig() ?? DEFAULT_AGENT_CONFIG)) !==
           act.shown
         )
-          throw new NativeRefusal(409, 'card_hash_mismatch', 'What the notification showed is not what this card says.')
+          throw new NativeRefusal(
+            409,
+            'card_hash_mismatch',
+            'What the notification showed is not what this card says. Open it in the app.',
+          )
         const verdict = checkResolve(store, this.d.clock, {
           card_id: act.card_id,
           action: 'primary',

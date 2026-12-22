@@ -5,42 +5,54 @@
 //  * Due when `since` is SESSION_WAIT_PUSH_MS old, while the Mac's supervisor is reporting (a stale picture never pages him).
 //  * Once per wait: `session_waited:<thread>:<since>` in core_state, so a relay restart repeats nothing and a new wait (a new
 //    `since`) is a new notice. A key whose wait is over is dropped.
-//  * Not for a thread with a pending card: the card already pushed "Needs you".
+//  * Not for a thread with an open card made since the wait began (or up to 30 s before; Main's own question: 11 min) that the owner was told of: one buzz
+//    for one event. A card from before the wait says nothing about it, and one left open for a day would silence every later
+//    wait. A card the quiet window held back is about to be told by the summary (quiet-summary.ts): it covers the wait too.
 //  * Not for a usage limit that resets within SESSION_WAIT_PUSH_MS: it is about to clear by itself.
 //  * Several sessions due in the same look (a usage limit hits them together): ONE push, "3 sessions are waiting on you",
 //    and each wait is marked.
 //  * Through CorePush: master switch, per-thread rules and the quiet window apply. Held back by a rule is not "sent": the next
 //    look tries again, so a wait that is still on when the quiet window ends is told then, and one that ended is not.
-//  * Every service refused: tried again after 1, 2, 4 and 8 minutes, MAX_TRIES sends in all, then given up.
+//  * Every service or every phone refused: tried again after 1, 2, 4 and 8 minutes, then hourly while the wait is on.
 import {
   type AgentConfigT,
   NEEDS_YOU_USAGE_LIMIT,
   type PushIntent,
   type StatusNeedsYouT,
+  type WORKER_NEEDS_YOU_KINDS,
   type WorkersStatusT,
 } from '@talos-app/protocol'
 import type { Clock, Logger } from '../services.ts'
+import { cardPushed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { PushCounts } from './push.ts'
+import { forgetTook, pushRetryMs } from './push-took.ts'
+import { readQuietHeld } from './quiet-summary.ts'
 import type { Store } from './store.ts'
 
 export const SESSION_WAIT_PUSH_MS = 10 * 60_000
 export const SESSION_WAIT_TICK_MS = 60_000
-const MAX_TRIES = 5
-/** How long a push service keeps the push for a phone that is offline. */
-export const PUSH_LIVES_MS = 2 * 60 * 60_000
+/** How long a push service keeps the push for a phone that is offline (a flight), as for the alerts about the Mac. */
+export const PUSH_LIVES_MS = 12 * 60 * 60_000
 const PREFIX = 'session_waited:'
 /** Main's own wait: a key id no ThreadId can be (they never start with `@`). */
 const MAIN_KEY = '@main'
 /** How long a wait must be gone from the status before its mark is forgotten. */
 const FORGET_MS = 2 * 60_000
-const backoffMs = (tries: number) => 60_000 * 2 ** (tries - 1)
+/** The Mac looks every second and stamps `since` when it notices, so a wait can begin a little after the card made for it. */
+const CARD_BEFORE_WAIT_MS = 30_000
+/**
+ * Main in a terminal pane is the exception: once the Mac has offered its tool permission or question as a card, it calls Main waiting
+ * only when that has stood unanswered for ten minutes (the supervisor's `paneStallAfter`). Only such a card gets this long.
+ */
+const QUESTION_BEFORE_WAIT_MS = 11 * 60_000
+const PANE_QUESTION: (typeof WORKER_NEEDS_YOU_KINDS)[number] = 'an unknown question'
 
 export type SessionWaitDeps = {
   store: Store
   clock: Clock
   log: Logger
-  push: { notifyCounted(intent: PushIntent): Promise<PushCounts | null> }
+  push: { notifyCounted(intent: PushIntent, opts?: { events?: readonly string[] }): Promise<PushCounts | null> }
   config: () => AgentConfigT | null
 }
 
@@ -133,7 +145,15 @@ export class SessionWait {
     const cfg = this.d.config() ?? DEFAULT_AGENT_CONFIG
     const live = new Set<string>()
     const due: Waiting[] = []
-    const carded = new Set(store.openCards(now).map((c) => c.thread_id))
+    /** When the newest open card the owner was told about was made, by thread (the Mac's clock, as `since` is). */
+    const carded = new Map<string, number>()
+    const asked = new Map<string, number>() // the same, of the cards that are a session's own question
+    const open = store.openCards(now)
+    const held = open.length > 0 ? readQuietHeld(store).cards : []
+    for (const c of open)
+      if (cardPushed(store, c.id) || held.includes(c.id))
+        for (const m of c.kind === 'dialog' || c.kind === 'permission' ? [carded, asked] : [carded])
+          m.set(c.thread_id, Math.max(m.get(c.thread_id) ?? 0, Date.parse(c.created_at) || 0))
     // Main's own wait counts like a thread's: its key is `@main`, and it answers in the default thread (where its push opens)
     const home = cfg.default_thread ?? 'general'
     const waits: Array<{ thread: string; keyId: string; needs: StatusNeedsYouT | undefined }> = [
@@ -148,7 +168,10 @@ export class SessionWait {
       const key = keyOf(w.keyId, n.since)
       live.add(key)
       if (now - since < SESSION_WAIT_PUSH_MS) continue
-      if (carded.has(w.thread)) continue
+      const began = Date.parse(n.since)
+      if ((carded.get(w.thread) ?? 0) >= began - CARD_BEFORE_WAIT_MS) continue
+      const paneQuestion = w.keyId === MAIN_KEY && n.kind === PANE_QUESTION
+      if (paneQuestion && (asked.get(w.thread) ?? 0) >= began - QUESTION_BEFORE_WAIT_MS) continue
       // a thread whose notifications are off: the combined push carries no thread, so the rule is applied here
       if (cfg.threads.find((t) => t.id === w.thread)?.notify === 'off') continue
       if (n.kind === NEEDS_YOU_USAGE_LIMIT && n.resets_at) {
@@ -157,7 +180,7 @@ export class SessionWait {
       }
       const flag = store.getState(key)
       if (flag === 'sent') continue
-      // refused before: `try:<sends so far>:<next try at, ms>`, backing off 1, 2, 4 and 8 minutes like the card reminder
+      // refused before: `try:<sends so far>:<next try at, ms>` (pushRetryMs)
       const [, triesText = '0', nextText = '0'] = flag?.split(':') ?? []
       const tries = Number(triesText) || 0
       if (now < (Number(nextText) || 0)) continue
@@ -174,31 +197,32 @@ export class SessionWait {
       if (gone === undefined) this.missing.set(key, now)
       else if (now - gone >= FORGET_MS) {
         store.deleteState(key)
+        forgetTook(store, key)
         this.missing.delete(key)
       }
     }
     if (due.length === 0 || this.stopped) return
 
     const one = due.length === 1 ? due[0] : undefined
-    // Kept by the push services at most PUSH_LIVES_MS (or until a usage limit resets, if sooner): a phone out of signal must
-    // not get a time-sensitive "waiting on you" hours after the wait ended.
-    let until = now + PUSH_LIVES_MS
-    for (const w of due) {
+    // Kept by the push services at most PUSH_LIVES_MS, or until a usage limit resets, if sooner; one push for several waits lives as long
+    // as the longest of them. It is marked sent once Apple has it, so a shorter life would mean that a phone without signal never hears.
+    // Nothing takes it back when the wait ends first: a newer push of its thread replaces it, and the opened app clears it. (One for several waits stays until it is swiped away.)
+    const lives = due.map((w) => {
       const reset = w.needs.resets_at ? Date.parse(w.needs.resets_at) + skew : Number.NaN
-      if (Number.isFinite(reset) && reset > now) until = Math.min(until, reset)
-    }
-    const expires_at = new Date(until).toISOString()
+      return Number.isFinite(reset) && reset > now ? Math.min(now + PUSH_LIVES_MS, reset) : now + PUSH_LIVES_MS
+    })
+    const expires_at = new Date(Math.max(...lives)).toISOString()
     const intent: PushIntent = one
       ? { template: 'session_waiting', thread_id: one.thread, expires_at }
       : { template: 'session_waiting', count: due.length, expires_at }
     // Fixed text only: a sealed copy reaches a phone for reply and card pushes, not for this kind.
-    const res = await this.d.push.notifyCounted(intent)
+    const res = await this.d.push.notifyCounted(intent, { events: due.map((w) => w.key) })
     if (res === null) return // a rule held it back (quiet, master, thread off): look again next time
-    const refused = res.sent > 0 && res.ok === 0
-    for (const w of due)
-      store.setState(
-        w.key,
-        refused && w.tries + 1 < MAX_TRIES ? `try:${w.tries + 1}:${now + backoffMs(w.tries + 1)}` : 'sent',
-      )
+    const refused = needsYouRefused(res) // also when only a browser took it: it does not tell the owner on their phone
+    for (const w of due) {
+      // tried again for as long as the wait is on; it rings only the devices that have not had it
+      store.setState(w.key, refused ? `try:${w.tries + 1}:${now + pushRetryMs(w.tries + 1)}` : 'sent')
+      if (!refused) forgetTook(store, w.key)
+    }
   }
 }

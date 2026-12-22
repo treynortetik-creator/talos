@@ -7,6 +7,7 @@
 #                      Chronos SessionStart hook from the agent's settings, delete the files the kit itself wrote in
 #                      ~/.config/talos (agent-dir, chronos-dir, chronos-not-added.json and .log, vault-dir, notify/, talos-app-bin, notify-errors.log, and the notify.env,
 #                      notify.env.example, telegram.json, telegram-mirror.on files older kit versions wrote). Anything else there is kept and listed, never deleted.
+#                      chronos-dir (where Chronos is) stays while Chronos is still installed: --remove-chronos needs it later.
 #   --agent-dir DIR    the agent folder whose settings.json carries the Chronos hook (default: the folder
 #                      install.sh recorded in ~/.config/talos/agent-dir, else ~/talos-agent)
 #   --remove-chronos   also run Chronos's own uninstaller (unloads and removes its two launchd agents; keeps data)
@@ -66,6 +67,33 @@ CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
 
 REMEMBERED=""
 [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir" ] && REMEMBERED="$(head -1 "${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir")"
+AGENTS="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}"
+TICK="$AGENTS/io.github.chronos.tick.plist"
+# The record is worth keeping while Chronos is installed and the folder it names can still uninstall it.
+KEEP_REC=0
+if { [ -f "$TICK" ] || [ -f "$AGENTS/io.github.chronos.ui.plist" ]; } && [ -n "$REMEMBERED" ] && [ -x "$REMEMBERED/uninstall.sh" ]; then KEEP_REC=1; fi
+
+# the folder the scheduler runs from, as its launchd file says; nothing when there is no such file or it cannot be read
+tick_folder() {
+  [ -f "$TICK" ] || return 0
+  "$PY" - "$TICK" <<'PYEOF' 2>/dev/null
+import plistlib, sys
+end = "/bin/chronos-tick.sh"
+with open(sys.argv[1], "rb") as fh:
+    args = plistlib.load(fh).get("ProgramArguments") or []
+print(next((str(a)[:-len(end)] for a in args if str(a).endswith(end)), ""))
+PYEOF
+}
+# bundled_may_remove RUNTIME: with no record, may this clone's own copy (apps/chronos) uninstall the scheduler? Only one that runs from
+# this clone, from the clone an older kit made, or from the copy Chronos's installer makes; or when none is scheduled. One that runs from
+# any other folder, or whose launchd file cannot be read, may be the owner's own: never.
+bundled_may_remove() {
+  [ -f "$TICK" ] || return 0
+  [ -n "$1" ] || return 1
+  [ "$1" = "$VENDOR/chronos" ] && return 0
+  [ "$1" = "$HOME/.local/share/chronos" ] && [ ! -e "$1/.git" ] && return 0
+  [ "$1" -ef "$BUNDLED" ]
+}
 
 echo "== Talos jobs"
 JOBS_OK=1
@@ -76,7 +104,7 @@ else echo "  no Chronos config at $CFG; nothing to unregister"; fi
 echo "== Chronos session hook"
 EDITED_SETTINGS=0
 if [ -d "$AGENT_DIR/.claude" ]; then
-  _hm="$("$PY" "$KIT/scripts/talos-jobs.py" hook-remove --agent-dir "$AGENT_DIR")" || failed "removing the Chronos SessionStart hook from $AGENT_DIR/.claude/settings.json"
+  _hm="$("$PY" "$KIT/scripts/talos-jobs.py" hook-remove --agent-dir "$AGENT_DIR" ${REMEMBERED:+--chronos-dir "$REMEMBERED"} --chronos-dir "$VENDOR/chronos")" || failed "removing the Chronos SessionStart hook from $AGENT_DIR/.claude/settings.json"
   [ -z "$_hm" ] || printf '%s\n' "$_hm"
   case "$_hm" in *"removed the Chronos SessionStart hook"*) EDITED_SETTINGS=1 ;; esac
 else echo "  no $AGENT_DIR/.claude; skipped"; fi
@@ -125,6 +153,7 @@ elif [ -d "$TCFG" ]; then
   # find prints NUL-separated names so an odd file name cannot split into several entries
   while IFS= read -r -d '' _e; do
     _n="${_e##*/}"
+    [ "$_n" = chronos-dir ] && [ "$KEEP_REC" = 1 ] && continue   # decided below, after the Chronos step
     case "$KIT_NAMES" in
       *" $_n "*) if rm -rf "$_e"; then echo "  removed $_n"; else failed "deleting $_e"; fi ;;
       *) case "$APP_NAMES" in
@@ -139,6 +168,7 @@ elif [ -d "$TCFG" ]; then
   # arrays, quoted: a name with a space is one name, and a name like `*` is never expanded
   for _n in ${KEPT_APP[@]+"${KEPT_APP[@]}"}; do echo "  kept $_n (the Talos app's data; --purge-app removes it)"; done
   for _n in ${KEPT_OTHER[@]+"${KEPT_OTHER[@]}"}; do echo "  kept $_n (not the kit's) -- delete it by hand if you want it gone: $TCFG/$_n"; done
+  [ "$KEEP_REC" = 1 ] && [ "$RM_CHRONOS" != 1 ] && echo "  kept chronos-dir (it says where Chronos is, and Chronos is still installed; --remove-chronos removes both)"
   rmdir "$TCFG" 2>/dev/null && echo "  $TCFG was empty and is removed"
 else echo "  none"; fi
 
@@ -147,11 +177,27 @@ if [ "$RM_CHRONOS" = 1 ]; then
   # (the --purge-chronos question was asked first, before any change)
   CH=""
   for d in "$REMEMBERED" "$VENDOR/chronos"; do [ -n "$d" ] && [ -x "$d/uninstall.sh" ] && { CH="$d"; break; }; done
+  if [ -z "$CH" ]; then
+    BUNDLED="$(cd "$KIT/.." 2>/dev/null && pwd)/apps/chronos"   # the copy in the same clone, which install.sh uses
+    _run="$(tick_folder)"
+    [ -x "$BUNDLED/uninstall.sh" ] && bundled_may_remove "$_run" && CH="$BUNDLED"
+  fi
   if [ -n "$CH" ]; then
-    if [ "$PURGE" = 1 ]; then "$CH/uninstall.sh" --purge --yes || failed "Chronos's uninstaller ($CH/uninstall.sh --purge)"
-    else "$CH/uninstall.sh" || failed "Chronos's uninstaller ($CH/uninstall.sh)"; fi
+    CH_OK=1
+    if [ "$PURGE" = 1 ]; then "$CH/uninstall.sh" --purge --yes || { CH_OK=0; failed "Chronos's uninstaller ($CH/uninstall.sh --purge)"; }
+    else "$CH/uninstall.sh" || { CH_OK=0; failed "Chronos's uninstaller ($CH/uninstall.sh)"; }; fi
+    if [ "$KEEP_REC" = 1 ] && [ "$CH_OK" = 1 ] && [ "$JOBS_OK" = 1 ]; then
+      if rm -rf "$TCFG/chronos-dir"; then echo "  removed chronos-dir"; else failed "deleting $TCFG/chronos-dir"; fi
+      rmdir "$TCFG" 2>/dev/null && echo "  $TCFG was empty and is removed"
+    fi
+  elif [ -n "$_run" ] && [ -x "$_run/uninstall.sh" ]; then
+    failed "removing Chronos: it runs from $_run, which Talos has no record of setting up, so it was left alone; to remove it, run: bash \"$_run/uninstall.sh\""
+  elif [ -n "$_run" ]; then
+    failed "removing Chronos: it runs from $_run, and no uninstall.sh for it was found; if Talos set it up, run apps/chronos/uninstall.sh in your Talos clone"
+  elif [ -f "$TICK" ]; then
+    failed "removing Chronos: $TICK does not say which folder it runs from, so it was left alone; if Talos set it up, run apps/chronos/uninstall.sh in your Talos clone"
   else
-    failed "removing Chronos: no Chronos checkout with uninstall.sh was found; run its ./uninstall.sh yourself"
+    failed "removing Chronos: no Chronos folder with an uninstall.sh was found; run apps/chronos/uninstall.sh in your Talos clone"
   fi
 fi
 

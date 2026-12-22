@@ -303,6 +303,35 @@ could not confirm delivery and leaves the request file alone. The contract betwe
   session that calls it: Main's, or a thread lead's, which shares this home) both call the same writer
   (`writeAgentRequest`, `src/agent-recover.ts`); only the phone's carries a proof.
 
+#### While the agent is disconnected
+
+Main's bridge is a child of the agent, so it is gone when a restart is most wanted. The supervisor (the Mac app's background helper)
+then asks the relay for the owner's tap itself: `POST /bridge/restart`, signed with the bridge key, every 5 seconds, and only while
+the bridge is not connected and somebody at the Mac acts on the request file (for a CLI agent, the Mac app must be running).
+`src/supervisor/phone-restart.ts`; the shapes are in `packages/protocol/src/helper-restart.ts`.
+
+- The relay says `presence.restart_helper: true` while a helper asked in the last 20 seconds. The phone offers Restart then; without
+  it, the phone says the Mac is offline and shows no button. A restart sent anyway gets `mac_offline`.
+- The relay holds one tap, in memory, for 12 seconds. A second one is refused (`rate_limited`) until the first is answered, and for
+  two minutes after a restart. It is dropped if the agent reconnects or the device is revoked before the helper fetches it. Stop and
+  Start are never held. A restart still queued from while a hung bridge looked connected is dropped once the helper's tap takes over,
+  so the returning bridge does not restart the agent again. A device that is not paired is never sent `restart_helper`.
+- The helper trusts none of that: the tap must be a restart signed by a device pinned in `devices.json`, five minutes old at most. It
+  then writes `agent-request.json` with the owner's proof, and whoever runs the agent checks the proof again and keeps its own rules
+  (the owner's Stop, two minutes between restarts, each proof once). A request nobody takes in 7 seconds is withdrawn.
+- Neither the helper nor the bridge acts on a tap signed before the agent's last restart (`src/restart-since.ts`:
+  `restart-proof-mark.json`, or a `came_back` in `main-restart-check.json`), wherever it waited. The phone is told it was already restarted.
+- When the supervisor itself runs the agent (SDK), its bridge is a child of the supervisor, and it may be frozen or alive without a
+  relay connection. The owner's restart then also replaces that bridge: before Main is stopped, `status.json` is read
+  (`bridgeLiveness`); when it is not live and connected, the hosted bridge is closed between Main's stop and its start
+  (`MainRuntime.closeBridge`), and Main's start launches a new one. The MCP client ends a frozen process by SIGKILL, in about 4
+  seconds; a close that fails or takes longer than 15 seconds is logged (`restart_bridge_replaced`) and Main starts anyway. A live,
+  connected bridge keeps its process. An agent's own restart (no proof) never touches the bridge. A CLI agent's bridge ends with
+  its pane, which the Mac app restarts.
+- An SDK agent the owner stopped while the Mac app holds the pane: nobody takes the request, and the phone is told the agent was
+  stopped on the Mac (`owner_stopped`).
+- The phone hears one outcome, in the relay's fixed words (`HELPER_RESTART_TEXT`), and says the agent is back when its bridge connects.
+
 ### `main-restart-check.json` (the Mac app's answer to "would Main come back?")
 
 Only the Mac app can tell whether a restarted Main would get past its startup warning by itself (it alone reads the launch
@@ -571,8 +600,8 @@ and a session whose thread went back to shared, are refused.
 - The owner hears from the Mac app, not from the bridge: `Main is restarting, asked by Main: <why>` (or `asked by the
   <thread> thread`) when it acts on the request, and a line for a refusal or a stall (the request file, above). The tool's
   answer says only that the request was written and that the Mac app decides and tells the owner.
-- The phone's `agent.recover` is still answered only by Main's live bridge: a thread lead's bridge has no relay socket and
-  receives no owner frames, so when Main's bridge is down the phone's request waits at the relay until it is back.
+- The phone's `agent.recover` is answered by Main's live bridge, or by the supervisor while that bridge is down ("While the agent is disconnected", above); a thread
+  lead's bridge has no relay socket and receives no owner frames.
 
 ### `permission_mode` (Main's permission mode, on request)
 
@@ -874,7 +903,7 @@ A completed check exits zero and prints one JSON object. A null fact means the p
 
 When Main runs on the SDK, "is Claude signed in?" comes from the same no-call account probe as `talos-app ready --json`, never from a terminal screen. One probe runs at a time. It is asked about every five minutes while nothing looks wrong, and every fifteen seconds while its last answer was "signed out" or a signed-out flag is up that it has not cleared. Two "signed out" answers in a row, at least fifteen seconds apart, start `claude auth login` on a pty of its own (no tmux pane is involved), and the phone gets one sign-in card with Claude's link and a box for the code. A login started from the probe alone restarts no session afterwards: nobody said they were signed out. A probe that cannot say (null) starts nothing by itself; the other signals (the flags, and the reports below) decide.
 
-If a turn of an SDK thread or of SDK Main ends on `authentication_failed`, that is the truth, and the probe cannot overrule it: the probe also says "signed in" for a token file that has expired or been revoked. The report starts a login and the card follows. Such a login is finished only when all of these hold: the `claude auth login` process has ended, a code was typed into that same login, no rejection was shown after it, new credentials appear after the code went in, and the probe says signed in. The probe alone proves nothing, since it says signed in for a stale token, and it is not accepted while the login runs. "New credentials" is a change of `<CLAUDE_CONFIG_DIR or ~/.claude>/.credentials.json` (its modification time and size, never its contents) on Linux and WSL, and a change of the modification date of the macOS keychain item "Claude Code-credentials" (read with `/usr/bin/security find-generic-password`, never with `-g` or `-w`) on a Mac. When that item is missing or the command fails, the proof is exit code 0 together with the rest; elsewhere the exit code is only a hint. If the credentials change after the code while the login is still running and the probe says signed in, the login is accepted and ended without waiting for its time limit. The owner reads one line for all the sessions that fail this way within ten minutes. When a card can follow, the line is "Claude could not authenticate." and says a card is on its way. When none can (no phone to take a code, or sign-in has been tried and is backing off), the line is the full message, which says to sign in on the computer. A report is kept for a login only when a card can follow it, and lapses after ten minutes, so a sign-in the owner did on the computer is not followed by a card. After the sign-in, Talos restarts exactly the sessions that reported, an SDK thread through the SDK runner's own restart. A thread the owner stopped stays stopped, and one that is in a turn at that moment is not cut: it is restarted once it is idle (it may still hold the old token), with no new line and no new card, and given up on if it is still busy ten minutes later. A report that arrives during those restarts waits for the next sign-in. A pane (CLI) Main keeps the screen-based detection, and a transcript error of an SDK thread's signed-out kind raises no second line.
+If a turn of an SDK thread or of SDK Main ends on `authentication_failed`, that is the truth, and the probe cannot overrule it: the probe also says "signed in" for a token file that has expired or been revoked. The report starts a login and the card follows. Such a login is finished only when all of these hold: the `claude auth login` process has ended, a code was typed into that same login, no rejection was shown after it, new credentials appear after the code went in, and the probe says signed in. The probe alone proves nothing, since it says signed in for a stale token, and it is not accepted while the login runs. "New credentials" is a change of `<CLAUDE_CONFIG_DIR or ~/.claude>/.credentials.json` (its modification time and size, never its contents) on Linux and WSL, and a change of the modification date of the macOS keychain item "Claude Code-credentials" (read with `/usr/bin/security find-generic-password`, never with `-g` or `-w`) on a Mac. When that item is missing or the command fails, the proof is exit code 0 together with the rest; elsewhere the exit code is only a hint. If the credentials change after the code while the login is still running and the probe says signed in, the login is accepted and ended without waiting for its time limit. The owner reads one line for all the sessions that fail this way within ten minutes. When a card can follow, the line is "Claude could not authenticate." and says a card is on its way. When none can (no phone to take a code, or sign-in has been tried and is backing off), the line is the full message, which says to sign in on the computer. A report is kept for a login only when a card can follow it, and lapses after ten minutes if no login was started for it. When a card runs out with nobody taking it, whoever was waiting on it stays on the list: the next card comes ten minutes later, three in all, and then none until the owner has written again and something needs the sign-in. Whichever card is taken starts them all. They are taken off the list when a sign-in on the computer is seen (the account says signed in, and the credentials changed or it said signed out before), so that sign-in is not followed by a card, and the next time the sign-in lapses there are three cards again. This is looked for before each card and about every five minutes, also while no phone can take a code. Only what changed after the latest failure counts: credentials that were already there when a session failed did not work for it. If the owner had typed a code into the last card and the account only later says signed in, that is the sign-in they were promised, and the list is started instead of dropped. A thread that was closed or stopped meanwhile brings no card and is not started. After the sign-in, Talos restarts exactly the sessions that reported, an SDK thread through the SDK runner's own restart. A thread the owner stopped stays stopped, and one that is in a turn at that moment is not cut: it is restarted once it is idle (it may still hold the old token), with no new line and no new card, and given up on if it is still busy ten minutes later. A report that arrives during those restarts waits for the next sign-in. A pane (CLI) Main keeps the screen-based detection, and a transcript error of an SDK thread's signed-out kind raises no second line.
 
 ### `talos-app facts` (what is true right now)
 

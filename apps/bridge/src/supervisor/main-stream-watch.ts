@@ -9,10 +9,20 @@ export const API_UNREACHABLE_LINE =
 /** How long Claude stays unreachable before the owner is told (#1786). */
 export const API_DOWN_NOTICE_S = 60
 
+/** Claude itself answered, Main or a subagent: a streamed event, or an assistant message that is neither an error nor the CLI's own notice. */
+function claudeAnswered(msg: SdkMessage): boolean {
+  if (msg.type === 'stream_event') return true
+  if (msg.type !== 'assistant' || (msg as { error?: unknown }).error != null) return false
+  return (msg.message as { model?: unknown } | undefined)?.model !== '<synthetic>'
+}
+
 export class MainStreamWatch {
   /** Wall-clock ms of the first connection failure the SDK is retrying, while Claude has not answered since. */
   private apiDownSince: number | undefined
+  /** The owner was told of this outage. Only an answer from Claude or the end of the foreground turn ends it (see `api`). */
   private apiTold = false
+  /** Milliseconds this outage was already in force each time it was paused (`pauseOutage`): the notice counts them. */
+  private lostMs = 0
   /** The mark came from the connect check (api-reach.ts), not from the SDK: a later successful connect may take it back. */
   private apiProbed = false
   /** Output ended a mark only the connect check made: the check is wrong on this machine (taken once by `probeWrong`). */
@@ -33,18 +43,17 @@ export class MainStreamWatch {
   }
   /**
    * The SDK's `api_retry` with no HTTP status is a connection error (a timeout, a refused or dropped connection): Claude is not reachable.
-   * A status (a 529, a 500) is the server answering, so it is not this, and it ends an outage already started. Any output from Claude ends it. True when the state changed.
+   * A status (a 529, a 500) is the server answering, so it is not this, and it takes the mark away. The outage is over when Claude answers
+   * (`claudeAnswered`) or the turn's own result comes. A tool result, tool progress or an echoed message comes from this computer and says
+   * nothing about the connection. `background`: this is a background task's result inside the owner's turn. True when the state changed.
    */
-  api(msg: SdkMessage, wall: number): boolean {
+  api(msg: SdkMessage, wall: number, background = false): boolean {
     if (msg.type === 'system' && msg.subtype === 'api_retry') {
       const status = (msg as { error_status?: unknown }).error_status
       if (status !== null && status !== undefined) {
-        // a status (a 529, a 500) is the server answering: Claude is reachable, so an outage already marked (by the SDK or by the connect check) ends
-        if (this.apiDownSince === undefined) return false
-        this.apiDownSince = undefined
-        this.apiTold = false
-        this.apiProbed = false
-        return true
+        // a status (a 529, a 500) is the server answering: Claude is reachable, so a mark already made (by the SDK or by the connect check) goes
+        this.probe?.reset() // and connects that failed before it say nothing about now
+        return this.pauseOutage(wall)
       }
       if (this.apiDownSince !== undefined) {
         const wasProbe = this.apiProbed
@@ -54,16 +63,31 @@ export class MainStreamWatch {
       this.apiDownSince = wall
       return true
     }
-    const output = ['stream_event', 'assistant', 'user', 'result'].includes(msg.type)
-    if (this.apiDownSince === undefined || !(output || (this.apiProbed && msg.type === 'tool_progress'))) return false
-    // only what needed the API proves the check wrong: a streamed event, or an assistant message that is not an error. A local tool
-    // result, tool progress or the result of an interrupt ends the mark but says nothing about the connection.
-    if (this.apiProbed && (msg.type === 'stream_event' || (msg.type === 'assistant' && !('error' in msg))))
-      this.probeDropped = true
+    if (claudeAnswered(msg) || (msg.type === 'result' && !background)) {
+      const marked = this.apiDownSince !== undefined
+      // only an answer proves the connect check wrong: the result of an interrupt does not
+      if (marked && this.apiProbed && msg.type !== 'result') this.probeDropped = true
+      this.endOutage()
+      return marked
+    }
+    // a request that gave up (a subagent's error, a background task's result) is not retried any more, but Claude has not answered
+    if (msg.type === 'assistant' || msg.type === 'result') return this.pauseOutage(wall)
+    // a sign of local work explains the silence the connect check judged, so its mark goes; the SDK's own mark stays
+    return (msg.type === 'user' || msg.type === 'tool_progress') && this.probeUp(wall)
+  }
+  /** The mark goes, but Claude has not answered yet: a link that drops again carries on the same outage. True when there was a mark. */
+  private pauseOutage(wall: number): boolean {
+    if (this.apiDownSince === undefined) return false
+    this.lostMs += Math.max(0, wall - this.apiDownSince)
+    this.apiDownSince = undefined
+    this.apiProbed = false
+    return true
+  }
+  private endOutage() {
     this.apiDownSince = undefined
     this.apiTold = false
     this.apiProbed = false
-    return true
+    this.lostMs = 0
   }
   /** Drops any connect check in flight and starts its silence again. */
   resetProbe() {
@@ -82,13 +106,9 @@ export class MainStreamWatch {
     this.apiProbed = true
     return true
   }
-  /** The connect check succeeded, or output arrived: takes back only a mark the check made. True when the state changed. */
-  probeUp(): boolean {
-    if (!this.apiProbed || this.apiDownSince === undefined) return false
-    this.apiDownSince = undefined
-    this.apiTold = false
-    this.apiProbed = false
-    return true
+  /** The connect check succeeded, or local work explains the silence: takes back only a mark the check made. True when the state changed. */
+  probeUp(wall: number): boolean {
+    return this.apiProbed && this.pauseOutage(wall)
   }
   /**
    * One connect check (api-reach.ts) and what it means: a failure marks unreachable, a success takes back only that mark, and a
@@ -100,11 +120,14 @@ export class MainStreamWatch {
     still: () => boolean,
     wall: () => number,
   ): Promise<boolean> {
-    if (!i.outstanding && this.probeUp()) return true
+    if (!i.outstanding && this.apiProbed) {
+      this.endOutage()
+      return true
+    }
     this.probe ??= new ReachProbe(connect)
     const r = await this.probe.check({ ...i, lastOutput: this.lastEvent })
     if (!r || (r === 'down' && !still())) return false
-    return r === 'down' ? this.probeDown(wall()) : this.probeUp()
+    return r === 'down' ? this.probeDown(wall()) : this.probeUp(wall())
   }
   get apiDown(): boolean {
     return this.apiDownSince !== undefined
@@ -113,10 +136,10 @@ export class MainStreamWatch {
   get apiSource(): 'main' | 'probe' {
     return this.apiProbed ? 'probe' : 'main'
   }
-  /** True once per outage, when it has lasted API_DOWN_NOTICE_S. */
+  /** True once per outage, when Claude has been unreachable for API_DOWN_NOTICE_S in all (the time a server error was the answer is not counted). */
   apiNoticeDue(wall: number): boolean {
-    if (this.apiDownSince === undefined || this.apiTold || wall - this.apiDownSince < API_DOWN_NOTICE_S * 1000)
-      return false
+    if (this.apiDownSince === undefined || this.apiTold) return false
+    if (this.lostMs + wall - this.apiDownSince < API_DOWN_NOTICE_S * 1000) return false
     this.apiTold = true
     return true
   }

@@ -193,8 +193,9 @@ describe('the Claude install row', () => {
         tone: 'warn',
         detail: 'Installing Claude on your Mac…',
       })
-      expect(rowOf(withInstall({ phase, reason: null }), 'windows')?.detail).toBe('Installing Claude on your PC…')
-      expect(rowOf(withInstall({ phase, reason: null }), 'linux')?.detail).toBe('Installing Claude on your computer…')
+      expect(rowOf(withInstall({ phase, reason: null }), null)?.detail).toBe('Installing Claude on your computer…')
+      for (const old of ['windows', 'linux'] as const) // an older bridge's host reads as not known
+        expect(rowOf(withInstall({ phase, reason: null }), old)?.detail).toBe('Installing Claude on your computer…')
     },
   )
   it('shows the reason in red when it failed', () => {

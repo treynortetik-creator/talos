@@ -265,6 +265,8 @@ fi
 # the Apple Notes importer's unit tests (they build their own temp folders; nothing touches Notes)
 out="$(python3 -I "$KIT/scripts/tests/test_apple_notes_pull.py" 2>&1)"; [ "$?" = 0 ] && ok "apple-notes-pull: unit tests pass" || no "apple-notes-pull unit tests failed" "$(tail -5 <<<"$out")"
 out="$(python3 -I "$KIT/scripts/tests/test_gazetteer_removed_note.py" 2>&1)"; [ "$?" = 0 ] && ok "wiki-gazetteer: a removed or renamed note leaves the index (#761)" || no "wiki-gazetteer removed-note tests failed" "$(tail -5 <<<"$out")"
+out="$(python3 -I "$KIT/scripts/tests/test_recall_current_text.py" 2>&1)"; [ "$?" = 0 ] && ok "recall: the old text of a corrected, deleted or moved note is never printed (#2192)" || no "recall old-text tests failed" "$(tail -5 <<<"$out")"
+out="$(python3 -I "$KIT/scripts/tests/test_owner_default_name.py" 2>&1)"; [ "$?" = 0 ] && ok "session-start: the default owner name is not given as a name (#2239)" || no "default owner name tests failed" "$(tail -5 <<<"$out")"
 
 export HOME="$REALHOME"
 echo "  extras: PASS $PASS FAIL $FAIL"

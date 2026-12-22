@@ -23,7 +23,7 @@ import {
 } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import { isSafeRelPath } from '@talos-app/protocol'
-import { openResolvedNoFollow, openSeam } from '../safe-open.ts'
+import { openLooked, openResolvedNoFollow, openSeam } from '../safe-open.ts'
 import { type MemoryConfig, type MemoryRootCfg, throughDenied, within } from './config.ts'
 import { fold, MAX_EXPOSED_BYTES, PRIVATE_MARKER, pathDenied, segmentDenied } from './deny.ts'
 
@@ -163,10 +163,14 @@ export class MemoryScope {
       // No link in ANY component is followed (see safe-open.ts): a folder swapped for a symlink after the check above
       // makes the open fail. O_NONBLOCK: opening a named pipe (or a device) must not wait for a writer; the fstat below
       // then refuses it.
-      fd = openResolvedNoFollow(real, constants.O_NONBLOCK)
+      // The name is looked at before the open too: a hard link taken away after it leaves one name on the handle.
+      const path = real
+      const looked = openLooked(path, () => openResolvedNoFollow(path, constants.O_NONBLOCK))
+      fd = looked.fd
       const st = fstatSync(fd)
       // a regular file, one name (a hard link carries content in under an innocent name), under the hard cap
-      if (!st.isFile() || st.nlink !== 1 || st.size > MAX_EXPOSED_BYTES) return fail(fd)
+      if (!st.isFile() || st.nlink !== 1 || !looked.oneName || st.size > MAX_EXPOSED_BYTES) return fail(fd)
+      openSeam.afterHandleStat?.()
       // the path must still lead to THIS file, inside the root
       const again = checkReal(realpathSync(abs))
       if (again !== real) return fail(fd)

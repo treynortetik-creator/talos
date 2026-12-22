@@ -316,7 +316,7 @@ struct DeafThreadTests {
   /// The words the owner asked for, with the name quoted, and nothing that sends the owner to a terminal or uses an engineer's word.
   @Test func theNoticeSaysWhatIsWrongAndWhereTheMessagesGo() {
     let line = WorkerNotice.deafLine(name: "Delphi", id: "delphi")
-    #expect(line == "The \"Delphi\" thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card.")
+    #expect(line == "The \"Delphi\" thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card.")
     #expect(plain(line))
     for bad in ["Terminals", "Terminal", "pane", "tmux", "Open ", "attach", "Esc", "session"] { #expect(!line.contains(bad), "\(bad)") }
   }
@@ -327,7 +327,7 @@ struct DeafThreadTests {
     let line = WorkerNotice.deafLine(name: name, id: "delphi")
     #expect(!line.contains("\n") && !line.unicodeScalars.contains { CharacterSet.controlCharacters.contains($0) })
     #expect(!line.contains("\"x\" Talos"), "the quote inside the name does not close its own quotes")
-    #expect(line.count < 330, "\(line.count)")
+    #expect(line.count < 460, "\(line.count)")
     #expect(WorkerNotice.deafLine(name: "", id: "delphi").hasPrefix("The \"delphi\" thread has"))
     #expect(WorkerNotice.deafLine(name: "\u{7}\u{7}", id: "delphi").hasPrefix("The \"delphi\" thread has"))
   }

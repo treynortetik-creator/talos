@@ -46,9 +46,9 @@ except Exception:
 
 # chronos_record_is_ours REC BUNDLED VENDOR: 0 when REC names a Chronos Talos set up: this clone's apps/chronos (BUNDLED), the older
 # Talos clone (VENDOR, matched by NAME: the folder need not exist), or the apps/chronos of another Talos checkout (its kit/install.sh
-# is there). The Windows PC's Setup (apps/windows/distro/setup-user.sh chronos_before) relies on the VENDOR match: it writes that name
+# is there). An older Windows PC Setup relied on the VENDOR match: it writes that name
 # as the record for a Chronos an earlier Setup downloaded, so the install moves it onto apps/chronos. Do not make the match need the
-# folder (scripts/windows-distro.test.ts pins it). For any other record, a folder that is gone (an unplugged disk) says nothing
+# folder (kit/scripts/test-install.sh pins it). For any other record, a folder that is gone (an unplugged disk) says nothing
 # about whose it was, so it is left alone. An empty record, and a record naming any other folder, are not Talos's.
 chronos_record_is_ours() {
   local r="$1" p

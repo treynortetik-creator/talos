@@ -1,5 +1,6 @@
 // Several questions at once (the agent's AskUserQuestion, which Claude Code shows as tabs): every question on one card, each with its options and a text
 // box for its free-text one, and one button that sends all the answers in ONE signed frame. Nothing is sent until every question has an answer.
+
 import {
   cleanDialogText,
   DIALOG_TABS_SEND_LABEL,
@@ -9,14 +10,17 @@ import {
   dialogTabTextProblem,
   dialogVisibleText,
 } from '@talos-app/protocol'
-import { useState } from 'react'
-import { Button } from '../../ui/index.ts'
+import { AnswerButton } from '../../ui/AnswerButton.tsx'
+import type { AnswerDraft } from './answerDrafts.ts'
 
 export type DialogQuestionsProps = {
   questions: readonly DialogQuestionT[]
   /** Ties the radios and the boxes to this card. */
   titleId: string
   busy: boolean
+  /** What is picked and typed so far, kept by the caller for exactly these questions (answerDrafts.ts). */
+  draft: Pick<AnswerDraft, 'picked' | 'texts'>
+  onDraft: (change: (d: AnswerDraft) => Partial<AnswerDraft>) => void
   onSend: (answers: DialogTabAnswerT[]) => void
 }
 
@@ -43,9 +47,8 @@ function answerFor(q: DialogQuestionT, choice: number | undefined, text: string)
   return words === null || dialogTabTextProblem(q, words) !== null ? null : { choice, text: words }
 }
 
-export function DialogQuestions({ questions, titleId, busy, onSend }: DialogQuestionsProps) {
-  const [picked, setPicked] = useState<Record<number, number>>({})
-  const [texts, setTexts] = useState<Record<number, string>>({})
+export function DialogQuestions({ questions, titleId, busy, draft, onDraft, onSend }: DialogQuestionsProps) {
+  const { picked, texts } = draft
   const answers = questions.map((q, i) => answerFor(q, picked[i], texts[i] ?? ''))
   const ready = answers.every((a) => a !== null)
 
@@ -87,7 +90,7 @@ export function DialogQuestions({ questions, titleId, busy, onSend }: DialogQues
                     checked={picked[i] === j}
                     disabled={busy}
                     className="size-4 shrink-0 accent-accent"
-                    onChange={() => setPicked((p) => ({ ...p, [i]: j }))}
+                    onChange={() => onDraft((d) => ({ picked: { ...d.picked, [i]: j } }))}
                   />
                   <span className="min-w-0 [overflow-wrap:anywhere]">{dialogVisibleText(label)}</span>
                 </label>
@@ -108,7 +111,10 @@ export function DialogQuestions({ questions, titleId, busy, onSend }: DialogQues
                   aria-invalid={wrong !== null}
                   aria-describedby={`${boxId}-hint`}
                   className="min-h-11 min-w-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-base text-text"
-                  onChange={(e) => setTexts((t) => ({ ...t, [i]: e.target.value }))}
+                  onChange={(e) => {
+                    const words = e.target.value
+                    onDraft((d) => ({ texts: { ...d.texts, [i]: words } }))
+                  }}
                 />
                 <p id={`${boxId}-hint`} className="text-xs text-text-2">
                   {wrong ?? 'Typed to your agent exactly as you write it.'}
@@ -118,9 +124,9 @@ export function DialogQuestions({ questions, titleId, busy, onSend }: DialogQues
           </fieldset>
         )
       })}
-      <Button type="submit" disabled={busy || !ready}>
+      <AnswerButton type="submit" disabled={busy || !ready}>
         {DIALOG_TABS_SEND_LABEL}
-      </Button>
+      </AnswerButton>
     </form>
   )
 }

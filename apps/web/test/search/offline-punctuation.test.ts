@@ -52,3 +52,23 @@ it('a plain excluded word still removes a message that has it in any field', () 
   expect(searchCached(msgs, 'meeting -budget', any, 'newest')).toHaveLength(1)
   expect(searchCached(msgs, 'meeting -agenda', any, 'newest')).toHaveLength(1)
 })
+
+it('offline search finds an emoji, and an excluded emoji excludes, as on the Mac (#1744)', () => {
+  const base = pageOf('06-context', 1).messages[0]!
+  const msgs = {
+    [base.thread_id]: ['thumbs 👍🏿 again', 'report done✅ today', 'report ✅done', 'love ❤️ you', 'plain words'].map(
+      (text) => ({ ...base, id: newId('m'), text }),
+    ),
+  }
+  const find = (q: string) => searchCached(msgs, q, any, 'newest')
+  const [hit] = find('👍')
+  expect(find('👍')).toHaveLength(1)
+  expect(hit?.marks.map(([a, b]) => hit.snippet.slice(a, b))).toEqual(['👍🏿'])
+  expect(find('👍🏿 thumbs')).toHaveLength(1)
+  expect(find('👍 report')).toHaveLength(0)
+  expect(find('❤')).toHaveLength(1)
+  expect(find('🎉')).toHaveLength(0)
+  expect(find('report -done')).toHaveLength(0) // the word is a word of its own beside an emoji
+  expect(find('thumbs -👍')).toHaveLength(0)
+  expect(find('-👍')).toHaveLength(0)
+})

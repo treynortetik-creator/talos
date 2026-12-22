@@ -1,10 +1,12 @@
 // Files in and out (spec 4.4, 3.5). Downloads are verified against the signed sha256 before they touch disk under a
 // name we choose; uploads go to PUT /bridge/media/:id with X-Talos-Sha256. Paths the agent may not upload are refused.
 import {
+  type BigIntStats,
   closeSync,
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -20,7 +22,7 @@ import { foldName } from './guards/os-sandbox-folder.ts'
 import { leadAttachRefusal } from './lead/marker-roots.ts'
 import type { Logger } from './log.ts'
 import type { RelayHttp } from './relay-http.ts'
-import { openResolvedNoFollow, readRegularFile } from './safe-open.ts'
+import { isSameOneNameFile, openResolvedNoFollow, readRegularFile } from './safe-open.ts'
 import { AUDIO_MIME, UPLOAD_COPY_PREFIX } from './tts.ts'
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
@@ -290,8 +292,12 @@ export class MediaStore {
     // Read through ONE handle opened with no link followed, not by name: a folder swapped for a link to the bridge home
     // after the check above would otherwise send a protected file (keys, ledger) off the Mac. The handle is fstat'ed
     // again because the check above was on a name. O_NONBLOCK: a named pipe must not hang the bridge.
+    // The look by name right before the open is for the one-name rule: a hard link to an outside file, taken away after
+    // the open, leaves one name on the handle (safe-open.ts isSameOneNameFile).
     let fd: number
+    let look: BigIntStats
     try {
+      look = lstatSync(realPath, { bigint: true })
       fd = openResolvedNoFollow(realPath, constants.O_NONBLOCK)
     } catch {
       throw new MediaError(`cannot read ${basename(path)}`)
@@ -306,7 +312,10 @@ export class MediaStore {
       if (sender?.worker) {
         if (st.dev !== dev || st.ino !== ino)
           throw new MediaError(`the file changed while it was being read: ${basename(path)}`)
-        if (st.nlink > 1) throw new MediaError(`refusing to upload a file with more than one name: ${basename(path)}`)
+        if (st.nlink > 1 || look.nlink > 1n)
+          throw new MediaError(`refusing to upload a file with more than one name: ${basename(path)}`)
+        if (!isSameOneNameFile(look, fstatSync(fd, { bigint: true })))
+          throw new MediaError(`the file changed while it was being read: ${basename(path)}`)
       }
       return new Uint8Array(readFileSync(fd))
     } catch (e) {

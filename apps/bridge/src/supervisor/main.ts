@@ -34,7 +34,6 @@ import { type FirstStartState, firstStartExtras, firstStartStep, newFirstStart, 
 import { adoptedMainEnv, buildMainEnv } from './launch-env.ts'
 import type { MainDeps } from './main-deps.ts'
 import type { MainEvent } from './notices.ts'
-import { notLoggedIn, tokenRefused } from './oauth-token.ts'
 import { groupAlive, type ProcIdentity, signalOwnGroup } from './proc.ts'
 import { backoffDelay, CrashLoop, nextAttempt, type SessionMode, withSession } from './restart-rules.ts'
 import { channelsInArgv, claudeIsReady, liveDevChannels, liveDialog, resumeMissing, sessionInUse } from './screen.ts'
@@ -566,8 +565,7 @@ export class MainSupervisor {
       (await firstStartStep(this.d, { ...l, readOnly: l.kind === 'attached' }, l.firstStart, rows, since))
     )
       return
-    if (rows !== null && l.firstStart)
-      noteSignin(l.firstStart, rows, (e, f) => this.d.audit(e, f), { claudeIsReady, tokenRefused, notLoggedIn })
+    if (rows !== null && l.firstStart) noteSignin(l.firstStart, rows, (e, f) => this.d.audit(e, f))
     if (rows !== null) {
       const dialog = liveDialog(rows)
       const warning = liveDevChannels(rows)

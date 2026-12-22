@@ -1,7 +1,7 @@
 // The lines above the box: a calm note, an error, the too-long offer, and the reply bar.
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import { IconAlert, IconClose } from '../../ui/icons.tsx'
-import type { ReplyTarget } from './composerStore.ts'
+import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import type { Note } from './useComposerSend.ts'
 
 export function NoteLine({ note }: { note: Note }) {
@@ -23,6 +23,18 @@ export function ErrorLine({ error }: { error: string }) {
     <p role="alert" className="m-0 mb-2 flex items-center gap-2 text-sm text-danger">
       <IconAlert width={16} height={16} /> {error}
     </p>
+  )
+}
+
+/** The phone is still getting a picked photo or file (it can take a while from iCloud). */
+export function PickingBar({ what, onStop }: { what: PhonePick['what']; onStop: () => void }) {
+  return (
+    <div data-testid="picking" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-text-2">
+      <span role="status">Getting your {what}…</span>
+      <button type="button" onClick={onStop} className="min-h-11 rounded-pill border border-line px-3 text-text">
+        Stop waiting
+      </button>
+    </div>
   )
 }
 

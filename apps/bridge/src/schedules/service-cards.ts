@@ -37,6 +37,7 @@ import { shortWhen } from './format.ts'
 import { heartbeatProblemOf } from './heartbeat-problem.ts'
 import { applyTalosFields, memoryProblem } from './job-memory-run.ts'
 import { proposerKey } from './kv-prune.ts'
+import { lateStart, neverRuns, onceMoved, onceRunOf, onceTooLate } from './once-when.ts'
 import type { ScheduleService } from './service.ts'
 import { isTalosOnly } from './service-shared.ts'
 import { hasHeartbeatMeta } from './worker-scope.ts'
@@ -57,6 +58,8 @@ export async function prepareCard(
     supersedes?: string
     /** A thread's own session proposed it: the thread's name (the card names that session). */
     sessionName?: string
+    /** The zone a new time was worked out in: the card is refused when the scheduler answers in another one. */
+    zone?: string
   },
 ): Promise<
   | { ok: true; card: CardT }
@@ -169,11 +172,28 @@ export async function prepareCard(
     const text = v.errors.map((e) => (e.path ? `${e.path}: ${e.message}` : e.message)).join('; ')
     return { ok: false, error: `${v.code}: ${text}`, code: v.code, fields: v.errors }
   }
+  if (o.zone !== undefined && v.preview.tz !== o.zone)
+    return {
+      ok: false,
+      error: `The scheduler's time zone just changed from ${o.zone} to ${v.preview.tz}. Nothing was proposed. Propose it again.`,
+      code: 'schedule_conflict',
+    }
+  const never =
+    o.proposedBy === 'agent'
+      ? neverRuns(onceRunOf(change, base?.schedule), v.preview.next_runs, this.now(), v.preview.tz)
+      : undefined
+  if (never) return { ok: false, error: never, code: 'schedule_invalid', fields: [{ path: 'when', message: never }] }
+  // deleting a wake_me timer: the card names the time the wake fires, as Schedules does (wake-me/shown.ts)
+  const wake = change.op === 'delete' && base ? this.wakeMe.shown(base.schedule) : null
+  const preview =
+    wake && wake !== base?.schedule
+      ? { ...v.preview, when_text: shortWhenText(wake.when_text), next_runs: wake.next_run ? [wake.next_run] : [] }
+      : v.preview
   const final = fromChronosChange(v.normalized, split.threadId, split.memory)
   const now = this.iso()
   let card: CardT
   try {
-    card = composeScheduleCard(final, v.preview, approved, {
+    card = composeScheduleCard(final, preview, approved, {
       cardId: `c_${newUlid()}`,
       threadId: o.threadId,
       now,
@@ -351,7 +371,8 @@ export async function applyCardInner(
   if (!p.success) return finish(false, 'The card could not be read. Nothing was saved. Ask again.')
   // Fail closed (S3.7): a card drawn while Talos managed the registry must not write once Chronos stopped enforcing approval
   this.chronos()?.invalidate()
-  if (!this.managed(await this.safeSnapshot()))
+  const snap = await this.safeSnapshot()
+  if (!this.managed(snap))
     return finish(
       false,
       say({
@@ -380,8 +401,22 @@ export async function applyCardInner(
     if (proposer && j && !this.inScope({ thread: proposer }, j))
       return finish(false, 'This job moved to another thread; nothing changed.')
   }
-  // The test that let this card be drawn may be a day old by the time it is approved: ask again, against the job as it is now.
+  // the job as it is now, not as it was when the card was drawn
   const baseNow = change.op === 'create' ? null : ((await this.baseOf(change.id).catch(() => null))?.base ?? null)
+  // The card promised a moment; the scheduler would read the same digits in the zone the Mac is in now.
+  const once = onceRunOf(change, baseNow?.schedule)
+  if (onceMoved(once, preview.tz, snap.health.tz))
+    return finish(
+      false,
+      `The scheduler's time zone changed from ${preview.tz} to ${snap.health.tz} after this card was drawn, so the job would run at another time. Nothing was saved. Ask again.`,
+    )
+  // A card can wait a day. Past the job's catch-up window the scheduler takes the job and never starts it.
+  if (onceTooLate(once, this.now(), snap.health.tz))
+    return finish(
+      false,
+      'The time for this job has passed, so it would never run. Nothing was saved. Pick a later time.',
+    )
+  // The test that let this card be drawn may be a day old by the time it is approved: ask again, against the job as it is now.
   const needTest = testRequiredProblem(ctx.paths.home, this.now(), change, baseNow)
   if (needTest)
     return finish(false, needTest.replace('Nothing was saved.', 'Nothing was saved. Test again, then ask again.'))
@@ -434,10 +469,12 @@ export async function applyCardInner(
   if (change.op === 'delete') text = 'Deleted.'
   else {
     const x = await d.adapter.detail(id, null).catch(() => null)
-    const next = x?.detail.next_runs[0] ?? preview.next_runs[0]
+    // The scheduler's own answer wins, also when it has no next run (the job is off, or its one time has passed).
+    const next = x ? x.detail.next_runs[0] : preview.next_runs.find((r) => Date.parse(r) > this.now())
     const tz = x ? (this.lastGood?.health.tz ?? preview.tz) : preview.tz
     text = change.op === 'adopt' ? 'Approved as it is on disk.' : 'Saved.'
     if (next) text += ` Next run ${shortWhen(next, tz)}.`
+    else if (x) text += lateStart(once, x.detail.schedule, snap.health.paused_all, tz)
   }
   if (sideErr) text = `${text.replace(/\.$/, '')}. Result thread not set (${sideErr}).`
   if (memErr) text = `${text.replace(/\.$/, '')}. Memory setting not saved (${memErr}).`

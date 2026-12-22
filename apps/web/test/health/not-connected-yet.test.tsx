@@ -49,12 +49,12 @@ describe('NotConnectedYet', () => {
     expect(t).toContain('Start your agent')
     expect(t).not.toMatch(/Terminal|talos-app|relay|bridge|tmux|command/i)
   })
-  it('a Windows PC: the tray item', async () => {
+  it("a 'windows' host remembered from an older version reads as not known: no tray item", async () => {
     show('windows')
-    await waitFor(() => expect(document.body.textContent).toContain('Start Talos'))
+    await waitFor(() => expect(document.body.textContent).toContain('open Talos and start it'))
     const t = document.body.textContent ?? ''
     expect(t).toContain('Not connected yet')
-    expect(t).toContain('Start Talos')
+    expect(t).not.toMatch(/tray|icon by the clock|PC/)
   })
   it('host not known: says your computer, with the one step', async () => {
     show(null)

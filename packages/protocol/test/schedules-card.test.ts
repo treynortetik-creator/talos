@@ -162,11 +162,23 @@ describe('composeScheduleCard', () => {
     expect(never.body).toContain('Be careful.')
     expect(never.body).toContain('New text.')
   })
+  it('adds no missing-newline noise to a card whose text changed in other ways', () => {
+    const was = { schedule: base, prompt: 'Check the mail.', guard: null }
+    const card = composeScheduleCard(
+      update({ prompt: 'Check the mail.\nThen post a summary.' }),
+      preview,
+      null,
+      opts({ base: was }),
+    )
+    expect(card.body).toContain(' Check the mail.\n+Then post a summary.')
+    expect(card.body).not.toContain('-Check the mail.')
+    expect(card.body).not.toContain('No newline')
+  })
   it('caps the update body at 16 KiB with a pointer to Details', () => {
     const big = Array.from({ length: 3000 }, (_, i) => `line ${i} ${'y'.repeat(20)}`).join('\n')
     const card = composeScheduleCard(update({ prompt: big }), preview, null, opts())
     expect(new TextEncoder().encode(card.body ?? '').length).toBeLessThanOrEqual(16 * 1024)
-    expect(card.body?.endsWith('… full text under Details')).toBe(true)
+    expect(card.body?.endsWith('… full text below')).toBe(true)
   })
   it('a 16 KiB prompt card stays within the 64 KiB JCS payload cap', () => {
     const prompt = '"\\'.repeat(8 * 1024)
@@ -238,6 +250,10 @@ describe('lineDiff', () => {
   })
   it('is empty when nothing changed', () => {
     expect(lineDiff('a\n', 'a\n')).toBe('')
+    expect(lineDiff('a', 'a')).toBe('')
+    const gone = lineDiff('a\n', 'a')
+    expect(gone).toContain('-a\n+a\n\\ No newline at end of file')
+    expect(lineDiff('a', 'a\n')).toContain('-a\n\\ No newline at end of file\n+a')
   })
 })
 

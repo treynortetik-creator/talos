@@ -8,6 +8,9 @@ Run it with the memory venv's python. Normally recall.py calls it for you.
 
 Output: {"model": ..., "results": [{"path","heading","score","distance","snippet"}]}  (paths relative to the agent
 folder), or {"model": ..., "batch": {query: [results]}}. Read-only on the index.
+
+The index is as old as its last run. A hit whose note is gone or no longer searchable is left out; when the note no longer holds the
+stored text, "heading" and "snippet" are empty (the old text is never printed). recall.py then shows a line of the note as it is.
 """
 import argparse
 import json
@@ -15,6 +18,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import corpus  # noqa: E402
 import mem_common as M  # noqa: E402
 
 ap = argparse.ArgumentParser()
@@ -23,6 +27,24 @@ ap.add_argument("--top-k", type=int, default=10)
 ap.add_argument("--stdin-queries", action="store_true")
 ap.add_argument("--json", action="store_true")      # accepted for symmetry; output is always JSON
 A = ap.parse_args()
+
+
+_NOTES = {}      # path as indexed -> the note's text now; only notes that may be searched now (filled once per process)
+
+
+def note_now(path):
+    """The text of an indexed note as it is now, or "" when it is gone, blank, unreadable or no longer searchable."""
+    if not _NOTES:
+        _NOTES.update((os.path.relpath(f, corpus.ROOT).replace(os.sep, "/"), None) for f in corpus.source_files())
+    if path not in _NOTES:
+        return ""
+    if _NOTES[path] is None:
+        try:
+            with open(os.path.join(corpus.ROOT, path), encoding="utf-8", errors="replace") as fh:
+                _NOTES[path] = fh.read()
+        except OSError:
+            _NOTES[path] = ""
+    return _NOTES[path]
 
 
 def search(db, hf_name, query, topk):
@@ -35,10 +57,15 @@ def search(db, hf_name, query, topk):
         (M.serialize(qv), topk)))
     out = []
     for path, heading, text, dist in rows:
+        now = note_now(path)
+        if not now.strip():
+            continue
+        if not corpus.chunk_is_current(now, heading, text):
+            heading, text = "", ""
         d = float(dist)
         out.append({"path": path, "heading": heading or "",
                     "score": round(max(0.0, 1.0 - (d * d) / 2.0), 4),     # cosine similarity from L2 of unit vectors
-                    "distance": round(d, 4), "snippet": text[:300]})
+                    "distance": round(d, 4), "snippet": text[:corpus.SNIPPET_CHARS]})
     return out
 
 

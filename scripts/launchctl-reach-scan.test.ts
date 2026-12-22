@@ -49,9 +49,7 @@ describe('which shipped files change launchd', () => {
     // Pin that exact line, so a real kickstart added to the doctor still turns this red.
     const RUNLOG = 'apps/chronos/lib/chronos_runlog.py'
     const DOCTOR = 'apps/chronos/lib/chronos_doctor.py'
-    expect(callers(DOCTOR)).toEqual([
-      'steps.append("Restart it: launchctl kickstart -k gui/$(id -u)/%s" % TICK_LABEL if kind == "mac"',
-    ])
+    expect(callers(DOCTOR)).toEqual(['steps.append("Restart it: launchctl kickstart -k gui/$(id -u)/%s" % TICK_LABEL)'])
     const rl = text(RUNLOG)
     expect(rl.indexOf('C.pretend_home()')).toBeGreaterThan(0)
     expect(rl.indexOf('[launchctl, "submit"')).toBeGreaterThan(rl.indexOf('C.pretend_home()'))

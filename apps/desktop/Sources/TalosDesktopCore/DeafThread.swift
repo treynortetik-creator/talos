@@ -238,7 +238,7 @@ extension WorkerNotice {
   /// The one line a thread gets after `DeafWatch.noticeAfter` seconds of refusals. No place to go and no jargon: what is wrong, what
   /// happens to the owner's messages meanwhile.
   public static func deafLine(name: String, id: String) -> String {
-    "The \(deafName(name, id: id)) thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card."
+    "The \(deafName(name, id: id)) thread has something on its screen Talos doesn't recognise, so Talos can't send it messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under \"Its own agent\". If it stays that way, your messages wait for it. You can have Main take them from the card."
   }
 
   /// The line when typing works again, with what Main answered meanwhile (nothing said of a kind that was zero).
@@ -259,7 +259,7 @@ extension WorkerNotice {
   /// words, what is wrong and what Talos does meanwhile. Not the quiet line the stuck thread itself got after a minute (#2105: three hours
   /// of refusals, nobody saw it).
   public static func deafAlertLine(name: String, id: String, seconds: Double) -> String {
-    "Needs you: Talos has not been able to send anything to the \(deafName(name, id: id)) thread for \(deafSpan(seconds)), because its screen shows something Talos does not recognise. Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card."
+    "Needs you: Talos has not been able to send anything to the \(deafName(name, id: id)) thread for \(deafSpan(seconds)), because its screen shows something Talos does not recognise. Restarting that thread usually fixes this and keeps the conversation. Restart is in that thread's settings, under \"Its own agent\". Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card."
   }
 
   /// How long a run has lasted, in words that are true: under a minute is said so (a pointer refused tick after tick reaches Needs you in

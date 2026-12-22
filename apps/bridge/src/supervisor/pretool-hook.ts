@@ -1,7 +1,7 @@
 // The PreToolUse hook a thread session runs (kit/hooks/permission-pre.sh), for the permission hook's "which call is this prompt for" lookup
 // (docs/CLAUDE-CODE.md C3.5). Unlike the permission hook it is not a copy of a sealed kit file: it is a few lines of POSIX sh, run as the
 // command itself in a clean environment (`env -i`), so there is no file for the session to rewrite and nothing to seal. The text below is
-// the kit file's code, line for line (a test makes them agree). Not on a Talos distro (rooted): its settings allow exactly one hook there.
+// the kit file's code, line for line (a test makes them agree).
 import type { HookFixed } from './worker-spec.ts'
 
 /** The kit script's code, without its comments: kit/hooks/permission-pre.sh. */

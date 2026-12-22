@@ -1,11 +1,12 @@
 // What happens after a connection: `ready`, catch-up batches (the lastSeq logic), the reset, and history pages.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import { cardExpiryMs, type FrameOf, hostOf, parseFrame } from '@talos-app/protocol'
+import { cardSeqOf, cardsAfterReset, guessExpired, withCardSeq } from './cardCache.ts'
 import { placePage, placeSeqOf } from './historyPlace.ts'
 import { rememberHost } from './hostWords.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 import { unknownOfFrame } from './unknownFrames.ts'
-import { quietUnread } from './unreadUpdate.ts'
+import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 
 export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   rememberHost(hostOf(frame.presence.features)) // presence frames come only on a change: the host is learned here too
@@ -26,19 +27,20 @@ export function onReady(ctx: FrameContext, frame: FrameOf<'ready'>): void {
   // the card stays as it was until the Mac's update lands, and a second tap gets `card_not_pending` from the relay.
   const cards = [
     ...s.cards.map((c) =>
-      c.state === 'pending' && !openIds.has(c.id) && cardExpiryMs(c) <= relayNow
-        ? { ...c, state: 'expired' as const }
-        : c,
+      c.state === 'pending' && !openIds.has(c.id) && cardExpiryMs(c) <= relayNow ? guessExpired(c) : c,
     ),
     ...open.filter((c) => !s.cards.some((x) => x.id === c.id)),
-  ].map((c) => open.find((o) => o.id === c.id) ?? c)
+  ].map((c) => {
+    const o = open.find((x) => x.id === c.id)
+    return o ? withCardSeq(o, cardSeqOf(c)) : c // the relay's copy names no seq: keep the one noted here
+  })
   set((st) => ({
     presence: frame.presence,
     relayFeatures: frame.features ?? [],
     readySeq: (st.readySeq ?? 0) + 1,
     ...(frame.agent_config ? { config: frame.agent_config } : {}),
     ...(frame.threads ? { threads: frame.threads } : frame.agent_config ? { threads: frame.agent_config.threads } : {}),
-    ...(frame.unread ? { unread: quietUnread(frame.unread) } : {}),
+    ...(frame.unread ? { unread: quietUnread(withoutDeleted(frame.unread, frame.agent_config ?? st.config)) } : {}),
     ...(frame.read_upto ? { readUpto: frame.read_upto } : {}),
     ...(frame.statuses ? { statuses: Object.fromEntries(frame.statuses.map((x) => [x.thread_id, x])) } : {}),
     cards,
@@ -75,19 +77,23 @@ export function onCatchupBatch(ctx: FrameContext, frame: FrameOf<'catchup.batch'
 export function onCatchupReset(ctx: FrameContext, frame: FrameOf<'catchup.reset'>): void {
   const { set } = ctx
   ctx.bumpResetGen() // a history page asked for before this was cut from a window that no longer exists
-  set((s) => ({
-    messages: Object.fromEntries(
+  set((s) => {
+    const messages = Object.fromEntries(
       Object.entries(s.messages).map(([t, list]) => [
         t,
         // A row the relay gave up on (D38) is the only copy of the owner's text once the buffer dropped it: it stays.
         list.filter((m) => (placeSeqOf(m) ?? frame.min_seq) >= frame.min_seq || m.receipt === 'not_delivered'),
       ]),
-    ),
-    // Exactly the relay's floor, also when that is BELOW what this device holds (a restored relay: the device is ahead). A
-    // higher lastSeq would make the next hello ask from there once the relay passes it, skipping the rows in between.
-    // A device behind the floor gets the same value as before.
-    lastSeq: frame.min_seq - 1,
-  }))
+    )
+    return {
+      messages,
+      cards: cardsAfterReset(s.cards, frame.min_seq, { messages, inbox: s.inbox }, ctx.now()),
+      // Exactly the relay's floor, also when that is BELOW what this device holds (a restored relay: the device is ahead). A
+      // higher lastSeq would make the next hello ask from there once the relay passes it, skipping the rows in between.
+      // A device behind the floor gets the same value as before.
+      lastSeq: frame.min_seq - 1,
+    }
+  })
   return
 }
 

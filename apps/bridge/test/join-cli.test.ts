@@ -1,6 +1,8 @@
 // `talos-app join` and `talos-app relay invite`: the JSON the Mac screen reads. The relay is a fake that checks the real signature
 // with the protocol's own verifier, so the bytes the CLI signs are the bytes the relay reads.
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { createHash } from 'node:crypto'
+import * as fs from 'node:fs'
 import {
   copyFileSync,
   cpSync,
@@ -16,7 +18,7 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import {
   bridgeKeyFingerprintFromB64,
@@ -3248,6 +3250,252 @@ if (!parentClosed) {
     expect([a, b].filter(Boolean)).toHaveLength(1)
     a?.release()
     b?.release()
+  })
+
+  test('a taker stalled inside the gate for over 10 s keeps its gate: a later taker cannot take the lock under it (#2113)', async () => {
+    const dead = Bun.spawn([process.execPath, '-e', ''], { stdout: 'ignore', stderr: 'ignore' })
+    await dead.exited
+    const home = tempHome()
+    writeFileSync(join(home, 'join.lock'), `${dead.pid}.0123456789abcdef\n`)
+    const p = paths(home)
+    const gate = join(home, 'join-keys', 'join.lock.takeover')
+    const others: ReturnType<typeof takeJoinLock>[] = []
+    lockTestSeam.beforeRemove = () => {
+      lockTestSeam.beforeRemove = undefined
+      const old = new Date(Date.now() - 60_000)
+      utimesSync(gate, old, old) // A has sat in the gate for a minute (a sleeping laptop); its pid is alive
+      others.push(takeJoinLock(p), takeJoinLock(p)) // B, then C
+    }
+    let a: ReturnType<typeof takeJoinLock>
+    try {
+      a = takeJoinLock(p)
+    } finally {
+      lockTestSeam.beforeRemove = undefined
+    }
+    const holders = [a, ...others].filter(Boolean)
+    expect(holders).toHaveLength(1)
+    expect(existsSync(gate)).toBe(false)
+    for (const h of holders) h?.release()
+  })
+
+  /** A dead-pid lock with `gateText` at the takeover gate, last written `ageMs` ago. */
+  const gatedHome = async (gateText: string, ageMs: number) => {
+    const home = await deadLockHome()
+    mkdirSync(join(home, 'join-keys'), { recursive: true, mode: 0o700 })
+    const gate = join(home, 'join-keys', 'join.lock.takeover')
+    writeFileSync(gate, gateText)
+    const old = new Date(Date.now() - ageMs)
+    utimesSync(gate, old, old)
+    return { p: paths(home), gate }
+  }
+  const DAY_MS = 24 * 60 * 60_000
+  /** The first try may only clear a leftover gate; the next one has to get the lock. */
+  const expectCleared = ({ p, gate }: { p: ReturnType<typeof paths>; gate: string }) => {
+    expect(takeJoinLock(p)).toBeNull()
+    expect(existsSync(gate)).toBe(false)
+    const got = takeJoinLock(p)
+    expect(got).not.toBeNull()
+    got?.release()
+  }
+  const expectKept = ({ p, gate }: { p: ReturnType<typeof paths>; gate: string }, text: string) => {
+    expect(takeJoinLock(p)).toBeNull()
+    expect(takeJoinLock(p)).toBeNull()
+    expect(readFileSync(gate, 'utf8')).toBe(text)
+  }
+  const gateRecord = (pid: number, start: string) =>
+    `${pid}.0123456789abcdef${start.startsWith('utc:') ? ':v2 ' : ' '}${start}\n`
+  /** Another process's start time, in this platform's form. */
+  const otherStart = (start: string) => `${start.slice(0, start.lastIndexOf(':') + 1)}1`
+
+  test('a gate whose pid was reused is cleared by its start time; one that names the live process stays (#2113)', async () => {
+    const live = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' })
+    try {
+      const start = joinLockStartTime(live.pid)
+      if (!start) throw new Error('no start time')
+      expectCleared(await gatedHome(gateRecord(live.pid, otherStart(start)), 0))
+      const mine = gateRecord(live.pid, start)
+      expectKept(await gatedHome(mine, DAY_MS), mine) // however old
+    } finally {
+      live.kill()
+    }
+  })
+
+  test('a gate with no start time naming a live pid is kept while fresh and cleared once old', async () => {
+    const live = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' })
+    try {
+      for (const text of [`${live.pid}\n`, `${live.pid}.0123456789abcdef\n`]) {
+        expectKept(await gatedHome(text, 60_000), text)
+        expectCleared(await gatedHome(text, DAY_MS))
+      }
+    } finally {
+      live.kill()
+    }
+  })
+
+  test('a gate with no pid in it is cleared once it is old', async () => {
+    expectKept(await gatedHome('', 60_000), '')
+    expectCleared(await gatedHome('', DAY_MS))
+  })
+
+  test('neither the lock nor the gate is ever there without its owner written in it (#2113)', async () => {
+    const home = await deadLockHome()
+    const files = [join(home, 'join.lock'), join(home, 'join-keys', 'join.lock.takeover')]
+    const empty: string[] = []
+    let writes = 0
+    const real = fs.writeSync
+    const spy = spyOn(fs, 'writeSync').mockImplementation(((...args: Parameters<typeof real>) => {
+      writes++
+      for (const f of files) if (existsSync(f) && readFileSync(f, 'utf8') === '') empty.push(basename(f))
+      return real(...args)
+    }) as typeof real)
+    try {
+      for (const h of [home, tempHome()]) {
+        files[0] = join(h, 'join.lock') // a takeover, then a plain first take
+        const got = takeJoinLock(paths(h))
+        expect(got).not.toBeNull()
+        got?.release()
+      }
+    } finally {
+      spy.mockRestore()
+    }
+    expect(writes).toBeGreaterThan(0)
+    expect(empty).toEqual([])
+    for (const dir of [home, join(home, 'join-keys')])
+      expect(readdirSync(dir).filter((n) => n.endsWith('.tmp'))).toEqual([])
+  })
+
+  test('a gate that vanishes between the failed create and the read is not judged, so a new gate is not removed (#2113)', async () => {
+    const { p, gate } = await gatedHome('', 0)
+    const real = fs.readFileSync
+    let vanished = 0
+    const spy = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof real>) => {
+      if (args[0] !== gate || vanished++) return real(...args)
+      rmSync(gate) // its holder left
+      try {
+        return real(...args)
+      } finally {
+        writeFileSync(gate, 'the next taker\n') // and another came in
+        utimesSync(gate, new Date(0), new Date(0)) // which a shifted clock reads as old
+      }
+    }) as typeof real)
+    try {
+      expect(takeJoinLock(p)).toBeNull()
+    } finally {
+      spy.mockRestore()
+    }
+    expect(vanished).toBeGreaterThan(0)
+    expect(readFileSync(gate, 'utf8')).toBe('the next taker\n')
+  })
+
+  /** Runs `inside` where a taker has passed its last look at the lock and is about to remove it; returns what that taker got. */
+  const takeWith = (p: ReturnType<typeof paths>, inside: () => void) => {
+    lockTestSeam.beforeRemove = () => {
+      lockTestSeam.beforeRemove = undefined
+      inside()
+    }
+    try {
+      return takeJoinLock(p)
+    } finally {
+      lockTestSeam.beforeRemove = undefined
+    }
+  }
+  /** Runs `act` with the first read of `file` answering `text`: a process that read it, then stalled until now. */
+  const withStaleRead = <T>(file: string, text: string, act: () => T): T => {
+    const real = fs.readFileSync
+    let stale = 0
+    const spy = spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof real>) =>
+      args[0] === file && !stale++ ? text : real(...args)) as typeof real)
+    try {
+      return act()
+    } finally {
+      spy.mockRestore()
+      expect(stale).toBeGreaterThan(0)
+    }
+  }
+  /** The claim a clearer holds while it removes the leftover `text` at `file`. */
+  const claimOn = (file: string, text: string) =>
+    join(
+      dirname(file),
+      `join.lock.takeover.${createHash('sha256')
+        .update(`${basename(file)}\n${text}`)
+        .digest('hex')
+        .slice(0, 16)}`,
+    )
+  const deadRecord = async (token: string) => {
+    const dead = Bun.spawn([process.execPath, '-e', ''], { stdout: 'ignore', stderr: 'ignore' })
+    await dead.exited
+    return `${dead.pid}.${token}\n`
+  }
+
+  test("a taker whose gate became another's gives way, and leaves the lock and that gate alone (#2113)", async () => {
+    const { p, gate } = await gatedHome('', 0)
+    rmSync(gate)
+    const lock = join(p.home, 'join.lock')
+    const before = readFileSync(lock, 'utf8')
+    const got = takeWith(p, () => {
+      rmSync(gate)
+      writeFileSync(gate, 'the next taker\n')
+    })
+    expect(got).toBeNull()
+    expect(readFileSync(lock, 'utf8')).toBe(before)
+    expect(readFileSync(gate, 'utf8')).toBe('the next taker\n')
+  })
+
+  test('a lock that changed under the gate holder is put back, not deleted (#2113)', async () => {
+    const { p, gate } = await gatedHome('', 0)
+    rmSync(gate)
+    const lock = join(p.home, 'join.lock')
+    const got = takeWith(p, () => writeFileSync(lock, 'someone.newer\n'))
+    expect(got).toBeNull()
+    expect(readFileSync(lock, 'utf8')).toBe('someone.newer\n')
+    expect(readdirSync(p.home).filter((n) => n.endsWith('.tmp'))).toEqual([])
+  })
+
+  test('a clearer that judged a dead gate and then stalled does not remove the live gate made since (#2113)', async () => {
+    const left = await deadRecord('0123456789abcdef')
+    const { p, gate } = await gatedHome(left, 0)
+    expectCleared({ p, gate }) // the dead gate is cleared by someone else
+    writeFileSync(join(p.home, 'join.lock'), left) // and another dead lock is there to take
+    const others: ReturnType<typeof takeJoinLock>[] = []
+    const d = takeWith(p, () => {
+      const mine = readFileSync(gate, 'utf8')
+      const moves = spyOn(fs, 'renameSync')
+      others.push(withStaleRead(gate, left, () => takeJoinLock(p))) // the stalled clearer goes on
+      const moved = moves.mock.calls.map((c) => c[0])
+      moves.mockRestore()
+      expect(moved).toEqual([]) // it looked again first: the live gate was not even moved aside
+      expect(readFileSync(gate, 'utf8')).toBe(mine)
+      others.push(takeJoinLock(p)) // so nobody else gets in
+    })
+    expect(d?.held()).toBe(true)
+    expect(others).toEqual([null, null])
+    d?.release()
+    expect(readdirSync(join(p.home, 'join-keys'))).toEqual([])
+  })
+
+  test('only one process may clear a leftover gate: while a live one holds the claim on it, the gate stays', async () => {
+    const live = Bun.spawn(['sleep', '30'], { stdout: 'ignore', stderr: 'ignore' })
+    try {
+      const start = joinLockStartTime(live.pid)
+      if (!start) throw new Error('no start time')
+      const left = await deadRecord('0123456789abcdef')
+      const at = await gatedHome(left, DAY_MS)
+      writeFileSync(claimOn(at.gate, left), gateRecord(live.pid, start))
+      expectKept(at, left)
+    } finally {
+      live.kill()
+    }
+  })
+
+  test('claims left by clearers that died, one on another, do not wedge a join', async () => {
+    const left = await deadRecord('0123456789abcdef')
+    const at = await gatedHome(left, 0)
+    const claimText = await deadRecord('1111111111111111')
+    const claim = claimOn(at.gate, left)
+    writeFileSync(claim, claimText)
+    writeFileSync(claimOn(claim, claimText), await deadRecord('2222222222222222'))
+    expectCleared(at)
+    expect(readdirSync(dirname(at.gate))).toEqual([]) // nothing left behind
   })
 
   test('a lock held by a LIVE pid is never taken over on age alone', async () => {

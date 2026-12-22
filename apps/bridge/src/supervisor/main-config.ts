@@ -108,11 +108,11 @@ export function readSupervisorConfig(
     if (o.env === null || typeof o.env !== 'object' || Array.isArray(o.env)) return bad('env', 'an object of strings')
     if (!Object.values(o.env as Record<string, unknown>).every((v) => typeof v === 'string'))
       return bad('env', 'an object of strings')
-    // the token is the tray's, read from its own file by the launch (oauth-token.ts): never named here
+    // a sign-in token is never named here: the launch drops these variables (launch-env.ts dropTokenEnv)
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'TALOS_APP_OAUTH_TOKEN_FILE'])
       if (k in (o.env as Record<string, unknown>))
         return {
-          error: `${path}: "env" may not set ${k} (the token comes from the tray's sign-in, ${'$'}TALOS_APP_HOME/claude-oauth-token)`,
+          error: `${path}: "env" may not set ${k} (a sign-in token is never taken from the settings: sign in to Claude Code instead)`,
         }
   }
   const session = (o.session ?? {}) as Record<string, unknown>

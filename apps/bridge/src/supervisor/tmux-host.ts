@@ -39,7 +39,7 @@ import {
   type ShapeNote,
   takeUnknownShapes,
 } from './key-guard.ts'
-import { OAUTH_TOKEN_FILE_ENV } from './oauth-token.ts'
+import { dropTokenEnv } from './launch-env.ts'
 import { groupAlive, type ProcIdentity, type RunResult, runTool, signalOwnGroup, systemIdentity } from './proc.ts'
 import { stripEscapes } from './screen.ts'
 import {
@@ -282,12 +282,10 @@ export class TmuxPtyHost implements PtyHost {
     if (program.startsWith('-')) throw new PtyHostError('start_failed', 'a program name cannot start with -')
     if (launch.argv.some((a) => a.includes('\0')))
       throw new PtyHostError('start_failed', 'an argument holds a NUL byte')
-    const { env, dropped } = shellEnv(clean(launch.env))
-    this.droppedEnv = dropped
-    // the token's file, read by the launch itself as the pane starts: the token is never written into this file (oauth-token.ts)
-    const tokenFile = env[OAUTH_TOKEN_FILE_ENV]
-    delete env[OAUTH_TOKEN_FILE_ENV]
-    delete env.CLAUDE_CODE_OAUTH_TOKEN
+    const shell = shellEnv(clean(launch.env))
+    this.droppedEnv = shell.dropped
+    // a token variable is never written into this file
+    const env = dropTokenEnv(shell.env)
     if (Object.values(env).some((v) => v.includes('\0')))
       throw new PtyHostError('start_failed', 'a variable holds a NUL byte')
     // with `env -i` the pane has only this: the terminal type tmux used to give it (tmux.conf default-terminal) comes too
@@ -302,12 +300,6 @@ export class TmuxPtyHost implements PtyHost {
       ...Object.keys(env)
         .sort()
         .map((k) => `export ${k}=${shq(env[k] as string)}`),
-      // a plain file (never a link) of the token, read now; its trailing newline goes with the command substitution
-      ...(tokenFile
-        ? [
-            `if [ -f ${shq(tokenFile)} ] && [ ! -L ${shq(tokenFile)} ]; then CLAUDE_CODE_OAUTH_TOKEN="$(cat -- ${shq(tokenFile)})"; export CLAUDE_CODE_OAUTH_TOKEN; fi`,
-          ]
-        : []),
       // after the exports: they are builtins, and `rm` is then found on the launch's own PATH (not the shell's default)
       'rm -f "$0"',
       `exec ${launch.argv.map(shq).join(' ')}`,

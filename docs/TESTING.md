@@ -2,8 +2,10 @@
 
 ## When to add a test
 
-Add a permanent test only for a bug the owner reported or a bug with serious
-consequences, such as lost messages or someone approving another owner's request.
+Add a permanent test only for a bug the owner reported, a bug with serious
+consequences, or a feature that would otherwise have no test at all. Serious
+means lost data or messages, sign-in or pairing, approvals (someone approving
+another owner's request) or private data.
 First check whether an existing test already catches it. For any bug fix, show
 in the PR how you reproduced the problem and what happened after the fix.
 

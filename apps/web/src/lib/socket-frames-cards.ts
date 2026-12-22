@@ -1,11 +1,12 @@
 // Cards, MCP app views and the inbox: creation, updates, and the unread count a new inbox item adds.
 // Handlers of the frame switch in socketClient.ts, which dispatches to them. Each reads the closure through ctx.
 import type { FrameOf, InboxItemT } from '@talos-app/protocol'
+import { cardSeqOf, withCardSeq, withoutGuess } from './cardCache.ts'
 import type { FrameContext } from './socket-frames-context.ts'
 
 export function onCardCreate(ctx: FrameContext, frame: FrameOf<'card.create'>): void {
   const { upsertCard, bumpSeq } = ctx
-  upsertCard(frame.card)
+  upsertCard(withCardSeq(frame.card, frame.relay?.seq))
   bumpSeq(frame)
   return
 }
@@ -26,8 +27,12 @@ export function onCardUpdate(ctx: FrameContext, frame: FrameOf<'card.update'>): 
       // The bridge ends a card a newer one replaced as `expired` with reason `superseded`: it was not left unseen, so it reads as replaced.
       const state = frame.state === 'expired' && frame.reason === 'superseded' ? 'superseded' : frame.state
       return {
-        ...c,
+        // a card never seen created here (it came in `ready`, or from an older cache) was created before this frame
+        ...withCardSeq(withoutGuess(c), cardSeqOf(c) ?? frame.relay?.seq),
         state,
+        // Why it expired, kept for the card's line. A bare `expired` that follows (the answer to a late tap, the relay's own
+        // clock) does not wipe the real reason; a state that is not `expired` drops it.
+        reason: state !== 'expired' ? undefined : frame.reason && frame.reason !== 'expired' ? frame.reason : c.reason,
         ...(frame.resolution ? { resolution: frame.resolution } : {}),
         ...(frame.result ? { result: frame.result } : {}),
         ...explain,

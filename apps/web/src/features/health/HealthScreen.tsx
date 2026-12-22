@@ -3,7 +3,7 @@ import { PROTOCOL_VERSION, SCHEDULES_FEATURE } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
 import { useTalos } from '../../lib/client.ts'
 import { ago } from '../../lib/format.ts'
-import { computerLabel, useHost } from '../../lib/hostWords.ts'
+import { computerLabel, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { createHttp, HttpError } from '../../lib/http.ts'
 import { useShownConnection } from '../../lib/linkShown.ts'
 import { useFeature } from '../../lib/v2Client.ts'
@@ -12,8 +12,9 @@ import { Button } from '../../ui/index.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { StatusDot } from '../../ui/StatusDot.tsx'
 import { ReportProblem } from '../problems/ReportProblem.tsx'
-import { NOT_CONNECTED_LINE } from '../settings/offline.ts'
+import { NOT_CONNECTED_LINE, useAgentRestartable } from '../settings/offline.ts'
 import { useWorkersStatus } from '../thread-sessions/store.ts'
+import { AGENT_AWAY_CAUSE, agentAwayNext, RestartLink, useAgentAway } from './agentAway.tsx'
 import { gatherDiagnosticsText } from './gather.ts'
 import { limitsLine } from './limits.ts'
 import { PermissionRelaySwitch } from './PermissionRelaySwitch.tsx'
@@ -44,7 +45,7 @@ function Row({ row }: { row: HealthRow }) {
 }
 
 /** The Mac, the server and the queue between them: the page that used to be Settings -> Connection (audit D5). */
-function ConnectionBlock() {
+function ConnectionBlock({ agentAway }: { agentAway: boolean }) {
   const presence = useTalos((s) => s.presence)
   const connection = useShownConnection() // a short drop shows nothing (lib/linkShown.ts)
   const [now, setNow] = useState(Date.now())
@@ -55,12 +56,15 @@ function ConnectionBlock() {
   // not connected, what this device last heard about the Mac is not current: it does not say the Mac is offline
   const host = useHost()
   const word = computerLabel(host)
+  const words = useHostWords()
   const mac =
     connection !== 'online'
       ? `${word}: not known until connected`
       : presence.bridge_online
         ? `${word} online`
-        : `${word} offline`
+        : presence.restart_helper
+          ? `${word} on, agent disconnected`
+          : `${word} offline`
   const seen = presence.last_seen ? ` · last seen ${ago(presence.last_seen, now)}` : ''
   const line = 'flex min-h-11 items-center justify-between gap-3 border-b border-line px-4 py-2 text-sm'
   return (
@@ -86,6 +90,15 @@ function ConnectionBlock() {
           {seen}
         </span>
       </div>
+      {agentAway ? (
+        <div data-testid="health-agent-away" role="status" className={line}>
+          <span className="flex min-w-0 flex-1 flex-col gap-1">
+            <span>{AGENT_AWAY_CAUSE}</span>
+            <span className="text-text-2">{agentAwayNext(words)}</span>
+          </span>
+          <RestartLink />
+        </div>
+      ) : null}
       <div className={line}>
         <span>Server</span>
         <span>
@@ -148,12 +161,20 @@ export function HealthScreen() {
   }
 
   const status = state.status
+  const keyRefused = Boolean(status && !status.bridge.online && status.bridge.auth_refused_at)
+  const saidGone = status?.mac_problems.includes('bridge_offline') ?? false
+  const agentAway = useAgentAway({ keyRefused, saidGone })
+  const restartable = useAgentRestartable()
   const threads = useTalos((s) => s.threads)
   const workers = useWorkersStatus()
   const nameOf = (id: string) => threads.find((t) => t.id === id)?.name ?? id
   const rows = status
     ? [
-        ...healthRows(status, { scheduler: schedules === 'off' ? undefined : { state: cached }, host }),
+        ...healthRows(status, {
+          scheduler: schedules === 'off' ? undefined : { state: cached },
+          host,
+          agentAway: restartable && !keyRefused,
+        }),
         ...typingRows(workers?.threads, nameOf),
       ]
     : []
@@ -195,7 +216,7 @@ export function HealthScreen() {
         </p>
       )}
 
-      <ConnectionBlock />
+      <ConnectionBlock agentAway={agentAway} />
 
       {state.phase === 'loading' && <p className="m-0 text-text-2">Checking…</p>}
 

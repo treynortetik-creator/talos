@@ -10,11 +10,16 @@
 // counts are taken off the books after the send).
 import { type AgentConfigT, isNeedsYouPush, isQuiet, ownValue, type PushIntent } from '@talos-app/protocol'
 import type { Clock, Logger } from '../services.ts'
+import { markCardPushed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { PushCounts } from './push.ts'
+import { forgetTook } from './push-took.ts'
 import type { Store } from './store.ts'
+import { threadHolds } from './thread-rule.ts'
 
 const KEY = 'quiet_held'
+/** One window's summary, however often it is tried (push-took.ts). */
+const EVENT = 'quiet_summary'
 /** How often the relay asks "is the window over?". A restart, a sleep or a changed window are all just the next look. */
 export const SUMMARY_TICK_MS = 60_000
 /** A summary every push service refuses is tried this many times, then dropped. */
@@ -77,9 +82,8 @@ export function holdForSummary(store: Store, intent: PushIntent, cfg: AgentConfi
   const needsYou = isNeedsYouPush(intent)
   const reply = intent.template === 'reply'
   if (!needsYou && !reply) return
-  const thread = intent.thread_id ? cfg.threads.find((t) => t.id === intent.thread_id) : undefined
-  if (thread?.notify === 'off') return
-  if (thread?.notify === 'needs_you' && !needsYou) return
+  if (threadHolds(intent, cfg)) return
+  forgetTook(store, EVENT) // more to tell than an earlier summary said, even one whose tries were cut off
   const h = readQuietHeld(store)
   if (reply) {
     h.replies += 1
@@ -96,7 +100,7 @@ export type QuietSummaryDeps = {
   store: Store
   clock: Clock
   log: Logger
-  push: { notifyCounted(intent: PushIntent): Promise<PushCounts | null> }
+  push: { notifyCounted(intent: PushIntent, opts?: { events?: readonly string[] }): Promise<PushCounts | null> }
   config: () => AgentConfigT | null
 }
 
@@ -150,6 +154,7 @@ export class QuietSummary {
     // Master switch off: nothing is sent, and what was held is dropped (a week-old summary is worse than none).
     if (!cfg.notifications.master) {
       writeQuietHeld(store, empty())
+      forgetTook(store, EVENT)
       return
     }
     const muted = new Set(cfg.threads.filter((t) => t.notify === 'off').map((t) => t.id))
@@ -161,14 +166,15 @@ export class QuietSummary {
       this.settle(held)
       return
     }
-    const res = await this.d.push.notifyCounted({
-      template: 'quiet_summary',
-      replies,
-      cards: cards.length,
-    })
-    // A push service that took none of them: try again next look, a few times. Anything else (sent, or held back because
+    const res = await this.d.push.notifyCounted(
+      { template: 'quiet_summary', replies, cards: cards.length },
+      { events: [EVENT] }, // a try again rings only the devices that have not had it
+    )
+    const refused = needsYouRefused(res)
+    if (res && res.ok > 0 && !refused) for (const c of cards) markCardPushed(store, c.id)
+    // Nobody took it, or no phone did (a browser on the Mac is not the owner's pocket): try again next look, a few times. Anything else (sent, or held back because
     // the owner is looking at the app, or nobody is subscribed) settles it.
-    if (res && res.sent > 0 && res.ok === 0) {
+    if (refused) {
       const cur = readQuietHeld(store)
       if (cur.tries + 1 >= MAX_TRIES) this.settle(held)
       else writeQuietHeld(store, { ...cur, tries: cur.tries + 1 })
@@ -196,6 +202,7 @@ export class QuietSummary {
 
   /** Takes what was reported off the books, and only that: a count added while the push was in flight stays. */
   private settle(sent: QuietHeld): void {
+    forgetTook(this.d.store, EVENT)
     const cur = readQuietHeld(this.d.store)
     const by: Record<string, number> = {}
     for (const [k, n] of Object.entries(cur.by)) if (n - (sent.by[k] ?? 0) > 0) by[k] = n - (sent.by[k] ?? 0)

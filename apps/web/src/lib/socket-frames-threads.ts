@@ -3,7 +3,7 @@
 import { type FrameOf, hostOf, ownValue, type ThreadT } from '@talos-app/protocol'
 import { rememberHost } from './hostWords.ts'
 import type { FrameContext } from './socket-frames-context.ts'
-import { quietUnread } from './unreadUpdate.ts'
+import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 
 export function onStatus(ctx: FrameContext, frame: FrameOf<'status'>): void {
   const { set } = ctx
@@ -36,6 +36,7 @@ export function onPresence(ctx: FrameContext, frame: FrameOf<'presence'>): void 
       ...(frame.features_at ? { features_at: frame.features_at } : {}),
       ...(frame.superseded ? { superseded: true } : {}),
       ...(frame.main ? { main: frame.main } : {}), // Main's state on the agent's computer: the sign-in banner
+      ...(frame.restart_helper ? { restart_helper: true } : {}), // the agent is away, but its Mac can restart it
     },
   }))
   return
@@ -96,9 +97,13 @@ export function onThreadUnread(ctx: FrameContext, frame: FrameOf<'thread.unread'
   return
 }
 
-export function onConfigSync(ctx: FrameContext, frame: FrameOf<'config.sync'>): void {
+export function onConfigSync(ctx: FrameContext, frame: FrameOf<'config.sync'>, isCatchup = false): void {
   const { set, bumpSeq, settleConfig, configWaiters, appliedSync } = ctx
-  set(() => ({ config: frame.config, threads: frame.config.threads }))
+  set((s) => {
+    // A replayed config can be older than the counts `ready` just gave, which leave deleted threads out already.
+    const unread = isCatchup ? s.unread : withoutDeleted(s.unread, frame.config)
+    return { config: frame.config, threads: frame.config.threads, ...(unread !== s.unread ? { unread } : {}) }
+  })
   bumpSeq(frame)
   if (frame.applied) {
     appliedSync.seen = true

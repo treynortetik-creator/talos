@@ -18,11 +18,11 @@
 // checked by the runner (checks.ts), which refuses a start that would bill per token. No `--bare` (it ignores the login) and no
 // `canUseTool` here: the runner adds its own per thread (can-use-tool.ts), and the hooks still decide first.
 import { readFileSync } from 'node:fs'
-import { basename, dirname, resolve } from 'node:path'
+import { resolve } from 'node:path'
 import type { Options, PermissionMode } from '@anthropic-ai/claude-agent-sdk'
 import type { WorkerPlan } from '@talos-app/protocol'
 import { realFileSync } from '../real-file.ts'
-import { OAUTH_TOKEN_ENV, OAUTH_TOKEN_FILE, OAUTH_TOKEN_FILE_ENV, readOAuthToken } from '../supervisor/oauth-token.ts'
+import { dropTokenEnv } from '../supervisor/launch-env.ts'
 import { clean as cleanLaunchEnv } from '../supervisor/tmux-host.ts'
 import { CHANNEL_TOOLS, fleetToolsFor } from '../supervisor/worker-allow.ts'
 import { BILLING_ENV } from './checks.ts'
@@ -57,13 +57,6 @@ const readText = (p: string): string | null => {
 
 /** The thread's id, from the launch's session name (`t-<thread>`). */
 export const threadOfLaunch = (session: string): string => session.replace(/^t-/, '')
-
-/** The owner's token, from the plan's token file (as the tmux launch reads it: a plain file, never a link); undefined when there is none to use. */
-function tokenFrom(file: string): string | undefined {
-  if (basename(file) !== OAUTH_TOKEN_FILE) return undefined
-  const r = readOAuthToken(dirname(file))
-  return 'token' in r ? r.token : undefined
-}
 
 export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Options {
   const { argv, env: planEnv } = plan.launch
@@ -141,13 +134,8 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
   const permissionMode: PermissionMode =
     permissionFlag ?? (fromSettings && MODES.includes(fromSettings) ? (fromSettings as PermissionMode) : 'default')
 
-  // the CLI's environment cleanup (tmux-host's clean), its token-file login (the token into the child only), then the billing strip
-  const env: Record<string, string> = cleanLaunchEnv(planEnv)
-  const tokenFile = env[OAUTH_TOKEN_FILE_ENV]
-  delete env[OAUTH_TOKEN_FILE_ENV]
-  delete env[OAUTH_TOKEN_ENV]
-  const token = tokenFile ? tokenFrom(tokenFile) : undefined
-  if (token) env[OAUTH_TOKEN_ENV] = token
+  // the CLI's environment cleanup (tmux-host's clean), the token variables dropped (the child signs in as the pane does), then the billing strip
+  const env: Record<string, string> = dropTokenEnv(cleanLaunchEnv(planEnv))
   const stripped: string[] = BILLING_ENV.filter((k) => Object.hasOwn(env, k))
   for (const k of stripped) delete env[k]
   if (stripped.length > 0) deps.audit('sdk_billing_stripped', { thread, vars: stripped.join(',') })
@@ -189,8 +177,8 @@ export function buildSdkThreadOptions(plan: LaunchPlan, deps: SdkOptionDeps): Op
     permissionMode,
     ...(allowBypass ? { allowDangerouslySkipPermissions: true } : {}),
     // The one deliberate exception to "options come from the plan only": the worker's two channel tools. A headless child has no
-    // permission prompt tool, so a tool no allow rule covers is refused, and a rooted (Talos distro) plan's settings may not carry
-    // an allow key. These are the worker's own inbox and reply, nothing else (worker-allow.ts CHANNEL_TOOLS).
+    // permission prompt tool, so a tool no allow rule covers is refused.
+    // These are the worker's own inbox and reply, nothing else (worker-allow.ts CHANNEL_TOOLS).
     allowedTools: [...CHANNEL_TOOLS, ...fleetToolsFor(deps)],
     env: claudeQueryEnvironment(env, false, undefined, resume !== undefined),
     ...(settingsArg !== undefined ? { settings: settingsArg } : {}),

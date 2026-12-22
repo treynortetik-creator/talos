@@ -6,8 +6,9 @@
 // by the account's default home (~/.config/talos/app of the password-database home, compared by real path). Any other home never
 // moves or deletes a legacy item, even when no default home exists yet: it is the default home's, and a home made later
 // (TALOS_APP_HOME=/tmp/x) must not take it. It may only COPY one when its caller says the item is its own (`copyLegacyFor`;
-// peer/secret-store.ts: the home's config has that peer), and a copy leaves the legacy item as it is. The move writes the new item only if it is still missing just before the write, reads
-// it back, then deletes the legacy one: a newer secret is never overwritten, and a delete that fails loses nothing.
+// peer/secret-store.ts: the home's config has that peer), and a copy leaves the legacy item as it is. The move creates the new item only if it is
+// still missing (in the Keychain that is one step, so it holds against another process too), reads it back, then deletes the legacy
+// one: a newer secret is never overwritten, and a delete that fails loses nothing.
 import { createHash } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { join } from 'node:path'
@@ -71,6 +72,21 @@ export type HomeScopeOptions = {
   onCopy?: (service: string, account: string, real: string) => void
 }
 
+// A move or copy and a delete of one item run one at a time inside this process: a delete landing during a move would be undone by
+// it. A plain set() never waits here: the store's create-only write is what keeps a move from replacing it.
+// A store without that write (the Linux Secret Service, which the Mac never uses) still checks and then writes, so it keeps the race.
+const itemQueues = new Map<string, Promise<unknown>>() // by "<service> <account>": the store refuses a name with a space
+function oneAtATime<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const run = (itemQueues.get(key) ?? Promise.resolve()).then(fn)
+  const tail = run
+    .catch(() => undefined)
+    .then(() => {
+      if (itemQueues.get(key) === tail) itemQueues.delete(key)
+    })
+  itemQueues.set(key, tail)
+  return run
+}
+
 export function homeScopedStore(store: SecretStore, home: string, opts: HomeScopeOptions): SecretStore {
   if (store.backend === 'file_0600') return store
   // The home's real path is resolved ONCE per call, and that one value names the item and decides the default-home check: a home
@@ -84,27 +100,60 @@ export function homeScopedStore(store: SecretStore, home: string, opts: HomeScop
       takes: isDefaultReal(real, opts.account === undefined ? accountHome() : opts.account),
     }
   }
-  // A non-default home's copy of a legacy item (the caller says which are its own): the new item is written only if still missing,
-  // read back, and the legacy item is never deleted or changed. `ns` and `real` come from the one realpath of this call: the caller's checks use that path, never the raw home.
-  const copyOf = async (service: string, account: string, ns: string, real: string): Promise<string | undefined> => {
-    if (!opts.copyLegacyFor?.(service, account, real)) return undefined
+  /** Writes the item only if there is none. A store without a create-only write gets a check, then a write. */
+  const create = async (ns: string, account: string, value: string): Promise<boolean> => {
+    if (store.setIfAbsent) return store.setIfAbsent(ns, account, value)
+    if ((await store.get(ns, account)) !== undefined) return false
+    await store.set(ns, account, value)
+    return true
+  }
+  // Brings the legacy value into the home's own item and reads it back. `took`: the own item holds the legacy value, written here.
+  // Otherwise `value` is what the own item holds now (someone else wrote it, so it is newer), and the legacy item is left alone.
+  const takeLegacy = async (
+    service: string,
+    account: string,
+    ns: string,
+    verb: 'moved' | 'copied',
+  ): Promise<{ took: boolean; value: string | undefined }> => {
     const legacy = await store.get(service, account)
-    if (legacy === undefined) return undefined
-    const newer = await store.get(ns, account)
-    if (newer !== undefined) return newer
-    await store.set(ns, account, legacy)
-    if ((await store.get(ns, account)) !== legacy)
-      throw new SecretError('unavailable', 'the copied secret could not be read back')
+    // none (any more), or an own item appeared: look again, as another read may have just moved it
+    if (legacy === undefined || !(await create(ns, account, legacy)))
+      return { took: false, value: await store.get(ns, account) }
+    const value = await store.get(ns, account)
+    if (value === undefined) throw new SecretError('unavailable', `the ${verb} secret could not be read back`)
+    return { took: value === legacy, value }
+  }
+  const logTaken = (verb: 'moved' | 'copied', account: string): void =>
+    opts.log?.(
+      `${verb} the ${opts.kind} secret "${account.replace(/^[a-z]+:/, '')}" to this Talos home's own key store item`,
+    )
+  const moveOf = async (service: string, account: string, ns: string): Promise<string | undefined> => {
+    const { took, value } = await takeLegacy(service, account, ns, 'moved')
+    if (!took) return value
+    try {
+      await store.delete(service, account)
+    } catch {
+      // kept in both places: nothing is lost, and the next read finds the new one
+    }
+    logTaken('moved', account)
+    return value
+  }
+  // A non-default home's copy of a legacy item (the caller says which are its own): the legacy item is never deleted or changed.
+  // `ns` and `real` come from the one realpath of this call: the caller's checks use that path, never the raw home.
+  const copyOf = async (service: string, account: string, ns: string, real: string): Promise<string | undefined> => {
+    const { took, value } = await takeLegacy(service, account, ns, 'copied')
+    if (!took) return value
     try {
       opts.onCopy?.(service, account, real)
     } catch (e) {
-      await store.delete(ns, account).catch(() => undefined)
+      // only the copy is taken back: a secret set since then is not ours to remove
+      const now = await store.get(ns, account).catch(() => undefined)
+      if (now !== undefined && now !== value) return now
+      if (now !== undefined) await store.delete(ns, account).catch(() => undefined)
       throw e
     }
-    opts.log?.(
-      `copied the ${opts.kind} secret "${account.replace(/^[a-z]+:/, '')}" to this Talos home's own key store item`,
-    )
-    return legacy
+    logTaken('copied', account)
+    return value
   }
   return {
     backend: store.backend,
@@ -113,24 +162,10 @@ export function homeScopedStore(store: SecretStore, home: string, opts: HomeScop
       const { ns, takes, real } = resolveCall(service)
       const have = await store.get(ns, account)
       if (have !== undefined) return have
-      if (!takes) return copyOf(service, account, ns, real)
-      const legacy = await store.get(service, account)
-      if (legacy === undefined) return undefined
-      // a secret that appeared since the first read is newer: it stays, and the legacy item is left alone
-      const newer = await store.get(ns, account)
-      if (newer !== undefined) return newer
-      await store.set(ns, account, legacy)
-      if ((await store.get(ns, account)) !== legacy)
-        throw new SecretError('unavailable', 'the moved secret could not be read back')
-      try {
-        await store.delete(service, account)
-      } catch {
-        // kept in both places: nothing is lost, and the next read finds the new one
-      }
-      opts.log?.(
-        `moved the ${opts.kind} secret "${account.replace(/^[a-z]+:/, '')}" to this Talos home's own key store item`,
+      if (!takes && !opts.copyLegacyFor?.(service, account, real)) return undefined
+      return oneAtATime(`${ns} ${account}`, () =>
+        takes ? moveOf(service, account, ns) : copyOf(service, account, ns, real),
       )
-      return legacy
     },
     /** Read-only: the home's own item, then the legacy one this home could take or copy. Nothing is read, moved or copied. */
     async has(service, account) {
@@ -145,9 +180,11 @@ export function homeScopedStore(store: SecretStore, home: string, opts: HomeScop
     },
     async delete(service, account) {
       const { ns, takes } = resolveCall(service)
-      await store.delete(ns, account)
-      // a legacy copy this home could take over would come back on the next read
-      if (takes) await store.delete(service, account)
+      await oneAtATime(`${ns} ${account}`, async () => {
+        await store.delete(ns, account)
+        // a legacy copy this home could take over would come back on the next read
+        if (takes) await store.delete(service, account)
+      })
     },
   }
 }

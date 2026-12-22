@@ -27,6 +27,8 @@ import { appResponseFrame, appUpdateFrame, cardUpdateFrame, replyFrame } from '.
 import { quietWatch } from '../fs-watch.ts'
 import { appCardActionLine, appMessageNotification, appToolCallNotification } from '../notify.ts'
 import { appsFix, say } from '../owner-words.ts'
+import { sendRecorded } from '../recorded-send.ts'
+import { OutboxEnqueueError } from '../transport.ts'
 import { type CaptureT, deleteCapture, pruneCapturesInUse, readCapture } from './captures.ts'
 import { type AppCardPayloadT, cardPayloadOf, prettyArgs, sendAppCard } from './cards.ts'
 import {
@@ -675,11 +677,23 @@ export class AppService {
     })
     const bad = appMessageProblem(echo)
     if (bad) return deny('tool_failed', 'Talos could not record the message.')
-    ctx.store.addMessage(echo)
+    const frame = replyFrame(now, echo, { silent: true })
     try {
-      await ctx.transport.sendDurable(replyFrame(now, echo, { silent: true }))
+      await sendRecorded(ctx, frame)
     } catch (e) {
       ctx.log.warn('app echo not sent', { error: (e as Error).message })
+      if (!ctx.store.outboxGet(frame.id)) {
+        // The owner's thread will never show this message, so the agent does not get it either, and the app may try again.
+        ctx.store.deleteMessage(echo.id)
+        this.store.updateRequest(f.request_id, { state: 'failed', resolved_at: iso(ctx.clock.now()) })
+        return this.failed(
+          view.view_id,
+          f.request_id,
+          'tool_failed',
+          'The message could not be sent, so the agent did not get it. Try again.',
+        )
+      }
+      // kept in the outbox: it is still on its way
     }
     await ctx.emit(
       appMessageNotification({
@@ -1365,9 +1379,23 @@ export class AppService {
       this.store.setViewState(viewId, 'closed')
       throw new AppToolError(`The view could not be built (${problem}).`)
     }
-    ctx.store.addMessage(checked.data)
     touchThread(ctx, threadId)
-    await ctx.transport.sendDurable(replyFrame(now, checked.data))
+    const frame = replyFrame(now, checked.data)
+    try {
+      await sendRecorded(ctx, frame)
+    } catch (e) {
+      if (!ctx.store.outboxGet(frame.id)) {
+        this.store.setViewState(viewId, 'closed') // the owner never saw it; the capture stays for a retry
+        ctx.store.deleteMessage(checked.data.id)
+        if (e instanceof OutboxEnqueueError)
+          throw new Error(
+            `Nothing was shown: Talos could not save the view to send it (${e.message}). Wait a moment, then call app_show again with the same capture_id.`,
+          )
+        throw e
+      }
+      // kept in the outbox, which delivers it: showing it again would post it twice
+      ctx.log.warn('app view kept for a later send', { error: (e as Error).message })
+    }
     deleteCapture(this.paths, cap.capture_id)
     return `shown (view ${viewId})`
   }

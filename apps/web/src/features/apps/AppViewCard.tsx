@@ -21,6 +21,7 @@ import { DEFAULT_HEIGHT, MIN_HEIGHT, maxInlineHeight, RESIZE_DEBOUNCE_MS, START_
 import { acquireSlot, releaseSlot, useHasSlot } from './liveSlots.ts'
 import { OpenLinkSheet } from './OpenLinkSheet.tsx'
 import { fetchResultMedia } from './result.ts'
+import { pageMissText, usePageBack } from './usePageBack.ts'
 
 const APP_VERSION = import.meta.env.VITE_APP_VERSION ?? '0.0.0'
 
@@ -94,10 +95,17 @@ export function AppViewCard({ view }: { view: AppViewT }) {
     }
   }, [want, mounted])
 
+  // Try again: the frame is loaded again once the relay has its page, which may first have to come from the Mac.
+  // Until then the frame is blank and has no host: whatever the old one held can neither call nor be taken for the new page.
+  const pageBack = usePageBack(view.page, mounted, () => setBump((b) => b + 1))
+  const fetching = pageBack.state === 'fetching'
+  const miss = pageBack.state === 'idle' || pageBack.state === 'fetching' ? null : pageBack.state
+  const blank = pageBack.state !== 'idle'
+
   // ---- the host: one per mounted frame ----
   // biome-ignore lint/correctness/useExhaustiveDependencies: `bump` re-creates the host for the retried frame
   useLayoutEffect(() => {
-    if (!mounted) return
+    if (!mounted || blank) return
     setStartFailed(false)
     const el = () => boxRef.current
     // The owner's gesture counts for this view only when it was made inside this frame, and pays for one request.
@@ -220,12 +228,13 @@ export function AppViewCard({ view }: { view: AppViewT }) {
       host.dispose('disposed')
       if (hostRef.current === host) hostRef.current = null
     }
-  }, [mounted, bump, view, client, decideChip])
+  }, [mounted, blank, bump, view, client, decideChip])
 
   // A view that never finishes `ui/initialize` is shown as failed (loading -> failed, with a retry).
   const loadedAt = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => clearTimeout(loadedAt.current), [])
   const onLoad = () => {
+    if (blank) return // not the app: its load must not start the clock the real page is timed by
     hostRef.current?.onFrameLoad()
     clearTimeout(loadedAt.current)
     loadedAt.current = setTimeout(() => {
@@ -290,7 +299,8 @@ export function AppViewCard({ view }: { view: AppViewT }) {
   const expired = Date.parse(view.calls_until) < now
   const src = useMemo(() => mediaAppUrl(view.page.media_id) + (bump ? `?r=${bump}` : ''), [view.page.media_id, bump])
   const showFrame = mounted
-  const loading = showFrame && !startFailed && !(host?.phase === 'ready')
+  const failed = !fetching && (startFailed || miss !== null)
+  const loading = showFrame && !failed && (fetching || !(host?.phase === 'ready'))
   const label = view.label
 
   const decideLink = (open: boolean) => {
@@ -304,9 +314,7 @@ export function AppViewCard({ view }: { view: AppViewT }) {
     <div
       data-testid="app-view"
       data-view-id={view.view_id}
-      data-state={
-        closedText ? 'closed' : showFrame ? (loading ? 'loading' : startFailed ? 'failed' : 'ready') : 'poster'
-      }
+      data-state={closedText ? 'closed' : showFrame ? (loading ? 'loading' : failed ? 'failed' : 'ready') : 'poster'}
       data-mode={mode}
       style={fullscreen ? { minHeight: DEFAULT_HEIGHT } : undefined}
     >
@@ -418,40 +426,42 @@ export function AppViewCard({ view }: { view: AppViewT }) {
             style={fullscreen ? undefined : { height: Math.max(MIN_HEIGHT, height) }}
           >
             <SandboxedFrame
-              key={bump}
+              key={blank ? 'blank' : bump}
               ref={frameRef}
               title={`${label} (app)`}
-              src={src}
+              src={blank ? 'about:blank' : src}
               onLoad={onLoad}
               className="block h-full w-full bg-surface"
             />
             {loading && (
               <div
+                role={fetching ? 'status' : undefined}
                 data-testid="app-loading"
                 className="absolute inset-0 grid place-items-center bg-surface text-sm text-text-2"
               >
-                <span className="animate-pulse">Loading {label}…</span>
+                <span className="animate-pulse">
+                  Loading {label}
+                  {fetching ? ' from your Mac' : ''}…
+                </span>
               </div>
             )}
-            {startFailed && (
+            {failed && (
               <div
                 role="alert"
                 data-testid="app-failed"
                 className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-surface p-4 text-center text-sm"
               >
                 <p className="m-0">This app didn't start.</p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    // Older than the relay buffer: ask the Mac for the page again before the reload.
-                    if ('fetchMedia' in client)
-                      (client as unknown as { fetchMedia(id: string): void }).fetchMedia(view.page.media_id)
-                    setBump((b) => b + 1)
-                  }}
-                  className="min-h-11 rounded-pill border border-line px-4"
-                >
-                  Try again
-                </button>
+                {miss !== null && <p className="m-0 text-text-2">{pageMissText(miss, agent)}</p>}
+                {miss !== 'removed' && (
+                  <button
+                    type="button"
+                    onClick={pageBack.retry}
+                    className="min-h-11 rounded-pill border border-line px-4"
+                  >
+                    Try again
+                  </button>
+                )}
               </div>
             )}
           </div>

@@ -4,18 +4,11 @@
 import { useEffect, useState } from 'react'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
 import { useConnectionMeta } from '../../lib/connectionMeta.ts'
-import {
-  hostSteps,
-  LINUX_PIN_WAIT,
-  PAIR_WAYS,
-  PC_PAIR,
-  PHONE_LINK_STEP,
-  placeWords,
-  useHost,
-  useHostWords,
-} from '../../lib/hostWords.ts'
+import { hostSteps, PAIR_WAYS, PHONE_LINK_STEP, placeWords, useHost, useHostWords } from '../../lib/hostWords.ts'
 import { useShownConnection, useShownMacOnline } from '../../lib/linkShown.ts'
+import { liveBlockedCause, liveBlockedNext } from '../../lib/liveBlocked.ts'
 import { Button } from '../../ui/index.ts'
+import { AGENT_AWAY_CAUSE, agentAwayNext, RestartLink, useAgentAway, useNetworkBlocked } from '../health/agentAway.tsx'
 import { HealthLink, useHealthBannerInfo } from '../health/HealthBanner.tsx'
 import { useRelayLimits } from '../health/limits.ts'
 import { macMessage, presenceMacState } from '../health/rows.ts'
@@ -55,6 +48,11 @@ export function Banners() {
   // the health notice (a refused key, or gone for a while) already says what the Mac banner would: say it once
   const health = useHealthBannerInfo()
   const healthOwnsMac = health?.kind === 'key_refused' || health?.kind === 'bridge_offline'
+  const agentAway = useAgentAway({
+    keyRefused: health?.kind === 'key_refused',
+    saidGone: health?.kind === 'bridge_offline',
+  })
+  const blocked = useNetworkBlocked()
   const entries: BannerEntry[] = []
 
   if (netOffline || connection === 'offline') {
@@ -63,6 +61,15 @@ export function Banners() {
       icon: 'worried',
       cause: "You're offline. Messages will send when you're back.",
       action: retryButton('Retry', () => client.reconnect()),
+    })
+  } else if (blocked) {
+    // also while a first dial hangs ('connecting'): on such a network that is nearly all the time
+    entries.push({
+      key: 'relay',
+      icon: 'worried',
+      cause: liveBlockedCause(blocked),
+      detail: liveBlockedNext(),
+      action: retryButton('Retry now', () => client.reconnect()),
     })
   } else if (connection === 'unreachable') {
     entries.push({
@@ -78,19 +85,15 @@ export function Banners() {
       icon: 'clock',
       cause: placeWords('Waiting for your Mac to confirm this device.', host),
       detail:
-        host === 'windows' ? (
-          <>If your PC isn't asking: {PC_PAIR} Your PC needs to be on.</>
-        ) : host === null ? (
-          <>
-            If your computer isn't asking: start pairing on it again ({PAIR_WAYS}), then open the new link here. Your
-            computer needs to be on.
-          </>
-        ) : host === 'linux' ? (
-          <>{LINUX_PIN_WAIT}</>
-        ) : (
+        host === 'mac' ? (
           <>
             If your Mac isn't asking: {PHONE_LINK_STEP} to start again, open the new link here, and confirm the four
             words on your Mac. Your Mac needs to be on.
+          </>
+        ) : (
+          <>
+            If your computer isn't asking: start pairing on it again ({PAIR_WAYS}), then open the new link here. Your
+            computer needs to be on.
           </>
         ),
     })
@@ -100,7 +103,18 @@ export function Banners() {
       ? presenceMacState(presence.bridge_online, presence.last_seen, nowMs, presence.superseded === true)
       : null
   const { bufferDays } = useRelayLimits(macState !== null) // fetched only once the Mac banner has something to say
-  if (macState && !healthOwnsMac) {
+  // the agent is away but its computer answers: never "your Mac is offline", and the restart is one tap away
+  if (agentAway) {
+    entries.push({
+      key: 'mac',
+      testId: 'mac-banner',
+      kind: 'agent_disconnected',
+      icon: 'worried',
+      cause: AGENT_AWAY_CAUSE,
+      detail: agentAwayNext(words),
+      action: <RestartLink />,
+    })
+  } else if (macState && !healthOwnsMac) {
     const m = macMessage(macState, { lastSeen: presence.last_seen, bufferDays, host })
     entries.push({ key: 'mac', testId: 'mac-banner', kind: m.kind, icon: 'worried', cause: m.cause, detail: m.next })
   }
@@ -125,7 +139,8 @@ export function Banners() {
       detail: hostSteps(host).rotate,
     })
   }
-  if (health) {
+  // never beside a sentence that says otherwise: the computer is on, or nothing current is known about it
+  if (health && !((agentAway || blocked) && health.kind === 'bridge_offline')) {
     entries.push({
       key: 'health',
       testId: 'health-banner',

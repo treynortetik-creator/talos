@@ -589,7 +589,7 @@ export const MessageView = memo(function MessageView({
   inbox: InboxItemT[]
   onOpenImage: (a: AttachmentRefT) => void
   onOpenItem: (i: InboxItemT) => void
-  /** The agent's answer buttons show under this message (it is the newest one and the owner has not answered). */
+  /** The agent's answer buttons show under this message (a question the owner has not answered: `answerableChoicesIds`). */
   choicesOpen?: boolean
   onRewind?: ((m: MessageT) => void) | undefined
   /** A burst of identical notices drawn as this one row: how many there were. */

@@ -1,7 +1,7 @@
 // @vitest-environment node
 // The companion feed (DESKTOP-COMPANION-SPEC 7): the real socket client against the testkit FakeRelay feeds the real
 // store, the real session controller and the real bridge; the test reads what the bridge posted.
-import { AgentConfig, type CardT, Message, newId, WebToNative } from '@talos-app/protocol'
+import { AgentConfig, type CardT, Message, newId, WebToNative, WorkersStatus } from '@talos-app/protocol'
 import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import sessionStateFixture from '@talos-app/protocol/fixtures/frames/session.state.json'
 import { buildCard, FakeRelay, mkFrame, waitFor } from '@talos-app/testkit'
@@ -156,6 +156,28 @@ describe('buildCompanionFrame', () => {
     expect(WebToNative.safeParse(f).success).toBe(true)
     // Signed out, none of it shows.
     expect(buildCompanionFrame(input(s, { signedIn: false }))).toMatchObject({ needs: 0, rows: [] })
+  })
+
+  it('a thread whose own session waits on the owner (workers.status) is a needs-you row, counted once', () => {
+    const s = {
+      ...base(),
+      connection: 'online',
+      presence: { bridge_online: true, last_seen: null, queue_depth: 0 },
+      threads: [thread('signin'), thread('fine')],
+    } as never
+    const workers = WorkersStatus.parse({
+      supported: true,
+      supervisor_online: true,
+      threads: [
+        { thread_id: 'signin', state: 'live', needs_you: { kind: 'sign in', since: '2026-10-28T15:00:00.000Z' } },
+        { thread_id: 'fine', state: 'live' },
+      ],
+      governor: { state: 'ok' },
+      at: '2026-10-28T15:59:00.000Z',
+    })
+    const f = buildCompanionFrame(input(s, { workers }))
+    expect(f.needs).toBe(1)
+    expect(f.rows).toEqual([{ thread_id: 'signin', state: 'needs_you' }])
   })
 
   it('caps rows at 12 and drops a row whose id the bridge would refuse, not the frame', () => {

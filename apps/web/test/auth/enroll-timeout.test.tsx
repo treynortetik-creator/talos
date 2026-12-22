@@ -88,7 +88,7 @@ describe('enroll waits for the Mac, then says what to do', () => {
     expect(screen.getByRole('heading', { name: 'Your computer has not answered' })).toBeTruthy()
     expect(screen.getByTestId('fingerprint').textContent).toBe('amber birch cedar dune')
     const text = document.body.textContent ?? ''
-    expect(text).not.toMatch(/talos-app|terminal/i) // no command for an unknown computer; Linux's is in the Linux case below
+    expect(text).not.toMatch(/talos-app|terminal/i) // no command for an unknown computer
     // the link was spent when the device registered: the page must not promise it still works
     expect(text).not.toContain('link still works')
     expect(text).toContain('nothing was connected')
@@ -98,15 +98,16 @@ describe('enroll waits for the Mac, then says what to do', () => {
     expect(screen.getByRole('button', { name: 'Start over with a new link' })).toBeTruthy()
   })
 
-  it('Linux, which has no app, still gets its one command, said plainly', async () => {
+  it("an older bridge's 'linux' host reads as an unknown computer: the same steps, no command", async () => {
     const { client } = await toConfirm()
     client.store.setState((s) => ({ presence: { ...s.presence, features: [HOST_LINUX_FEATURE] } }))
     await act(async () => {
       vi.advanceTimersByTime(CONFIRM_WAIT_MS + 500)
     })
     const text = document.body.textContent ?? ''
-    expect(text).toContain('Linux has no Talos app yet')
-    expect(text).toContain('talos-app enroll --confirm')
+    expect(text).not.toMatch(/linux|talos-app/i)
+    expect(text).toContain('On your computer, start pairing again for a new link.')
+    expect(text).toContain('wake it and start Talos')
   })
 
   it('a late yes from the Mac still finishes setup from the timeout state', async () => {

@@ -204,6 +204,65 @@ describe('POST /hook/:integration/:connection_id', () => {
     nothingStored(s)
   })
 
+  it.each(['generic', 'slack'] as const)(
+    'a flood on a paused %s connection writes one counted row a minute and stays out of the 24-hour total',
+    async (integration) => {
+      const s = setup({
+        config: (c) => {
+          c.work.enabled = ['slack']
+        },
+      })
+      const c = await s.create(integration)
+      const id = c.id as string
+      const pausedRows = () =>
+        s.f.db
+          .prepare(
+            "select status, received, kept from hooks_deliveries where conn_id = ? and reason = 'paused' order by id",
+          )
+          .all(id)
+      const total = async () => (await s.api('GET', `/api/connections/${id}`)).json()
+      // One failed signature before the pause: another reason's row in the same minute is never the one that is counted up.
+      expect((await s.post(integration, id, '{}')).status).toBe(401)
+      const before = s.count('hooks_deliveries')
+      expect((await s.api('PATCH', `/api/connections/${id}`, { status: 'paused' })).status).toBe(200)
+
+      const wrong = `whsec_${Buffer.alloc(32, 7).toString('base64')}`
+      for (let i = 0; i < 100; i++) {
+        const unsigned = await s.post(integration, id, '{}')
+        expect(unsigned.status).toBe(200)
+        expect(await unsigned.json()).toEqual({ ok: true })
+        expect((await s.send(integration, id, wrong, { title: `x${i}` })).status).toBe(200)
+      }
+      expect(pausedRows()).toEqual([{ status: 200, received: 200, kept: 0 }])
+      expect(s.count('hooks_deliveries')).toBe(before + 1)
+
+      s.f.clock.advance(61_000)
+      for (let i = 0; i < 5; i++) await s.post(integration, id, '{}')
+      expect(pausedRows()).toEqual([
+        { status: 200, received: 200, kept: 0 },
+        { status: 200, received: 5, kept: 0 },
+      ])
+      expect(await total()).toMatchObject({ status: 'paused', received_24h: 0, kept_24h: 0 })
+      await s.drain()
+      nothingStored(s)
+    },
+  )
+
+  it('a pause leaves the deliveries received before and after it in the 24-hour total', async () => {
+    const s = setup()
+    const { id, secret } = await conn(s)
+    const path = `/api/connections/${id}`
+    await s.send('generic', id, secret, { title: 'before' })
+    await s.drain()
+    await s.api('PATCH', path, { status: 'paused' })
+    for (let i = 0; i < 3; i++) await s.send('generic', id, secret, { title: `while paused ${i}` })
+    expect(await (await s.api('GET', path)).json()).toMatchObject({ received_24h: 1, kept_24h: 1 })
+    await s.api('PATCH', path, { status: 'active' })
+    await s.send('generic', id, secret, { title: 'after' })
+    await s.drain()
+    expect(await (await s.api('GET', path)).json()).toMatchObject({ received_24h: 2, kept_24h: 2 })
+  })
+
   it('sheds past the per-connection hourly limit with 429 so the sender retries (nothing stored)', async () => {
     const s = setup()
     const { id, secret } = await conn(s)

@@ -22,7 +22,6 @@ afterEach(() => {
 
 const SECRET_KEY = 'sk' + '-ant-secret-key-1'
 const SECRET_MCP = 'mcp-secret-value-2'
-const SECRET_TOKEN = 'oauth-token-secret-0123456789abcdef'
 const PREAMBLE = 'You are the Trip thread: preamble text that is not an argument.'
 
 function world(over: Partial<WorkerInputs> = {}) {
@@ -39,8 +38,6 @@ function world(over: Partial<WorkerInputs> = {}) {
       mcpServers: { 'talos-app': { command: '/usr/bin/talos-app', args: ['mcp'], env: { K: SECRET_MCP } } },
     }),
   )
-  const tokenFile = join(talosHome, 'claude-oauth-token')
-  writeFileSync(tokenFile, `${SECRET_TOKEN}\n`, { mode: 0o600 })
   const i: WorkerInputs = {
     threadId: 'trip',
     sessionId: '11111111-2222-3333-4444-555555555555',
@@ -51,7 +48,6 @@ function world(over: Partial<WorkerInputs> = {}) {
       PATH: '/usr/bin',
       HOME: '/home/alex',
       ANTHROPIC_API_KEY: SECRET_KEY,
-      TALOS_APP_OAUTH_TOKEN_FILE: tokenFile,
     },
     talosHome,
     agentDir,
@@ -121,12 +117,12 @@ describe('the SDK child’s launch, next to the CLI plan', () => {
       expect(after(argv, '--mcp-config')).toBe(w.mcp)
       expect(after(argv, '--settings')).toBe(`${w.i.talosHome}/workers/trip/settings.json`)
       const text = argv.join('\n')
-      for (const secret of [SECRET_KEY, SECRET_MCP, SECRET_TOKEN]) expect(text).not.toContain(secret)
+      for (const secret of [SECRET_KEY, SECRET_MCP]) expect(text).not.toContain(secret)
       expect(argv.some((a) => a.trimStart().startsWith('{') || a.includes('"mcpServers"'))).toBe(false)
       expect(text).not.toContain('append-system-prompt')
       expect(text).not.toContain(PREAMBLE)
-      // the login rides in the environment of the child only, and the key is not there at all
-      expect(spawned.env.CLAUDE_CODE_OAUTH_TOKEN).toBe(SECRET_TOKEN)
+      // the child signs in as the pane does: no token variable, and the key is not there at all
+      expect(spawned.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
       expect(spawned.env.ANTHROPIC_API_KEY).toBeUndefined()
       expect(spawned.env.CLAUDE_CODE_SKIP_PROMPT_HISTORY).toBeUndefined()
     },

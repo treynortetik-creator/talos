@@ -28,7 +28,7 @@ MODELS = {
     "small": ("BAAI/bge-small-en-v1.5", 384),  # about 67 MB, MIT licence. For small Macs or impatient people.
 }
 DEFAULT_MODEL = "base"
-MAX_CHARS = 1200      # chunk size in characters
+MAX_CHARS = corpus.MAX_CHARS      # chunk size in characters
 BATCH = 32            # embedding batch: caps the onnxruntime memory arena (about 2 GB peak instead of 6)
 RSS_LIMIT = 4 * 1024 ** 3   # an unattended indexer stops cleanly past this (macOS ru_maxrss is in bytes)
 

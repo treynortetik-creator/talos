@@ -17,8 +17,8 @@ export function toSdkMcpServers(servers: readonly McpAddedServerT[]): Record<str
       }
       continue
     }
-    // The CLI reads a pre-registered OAuth client from `oauth` (`claude mcp add --client-id` writes the same shape), though the SDK's
-    // config type does not list it yet.
+    // The CLI reads a pre-registered OAuth client and a fixed redirect port from `oauth` (`claude mcp add --client-id` and
+    // `--callback-port` write the same shape), though the SDK's config type does not list it yet.
     out[s.name] = {
       type: 'http',
       url: s.url,
@@ -26,8 +26,9 @@ export function toSdkMcpServers(servers: readonly McpAddedServerT[]): Record<str
       ...(s.oauth
         ? {
             oauth: {
-              clientId: s.oauth.client_id,
+              ...(s.oauth.client_id ? { clientId: s.oauth.client_id } : {}),
               ...(s.oauth.client_secret ? { clientSecret: s.oauth.client_secret } : {}),
+              ...(s.oauth.callback_port ? { callbackPort: s.oauth.callback_port } : {}),
             },
           }
         : {}),

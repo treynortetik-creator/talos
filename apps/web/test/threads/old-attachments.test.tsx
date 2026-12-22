@@ -186,10 +186,12 @@ describe('HTML card past the relay buffer', () => {
 
 describe('image and audio past the relay buffer', () => {
   it('an image that never comes back is a failed state with Retry, not "Loading" forever', async () => {
+    stubRelay()
     const c = stubClient()
     const att = mk('image', 'image/png', 'photo.png')
     const r = view(att, c)
     fireEvent.error(r.container.querySelector('img') as HTMLImageElement)
+    await flush()
     expect(c.asked).toEqual([att.media_id])
     expect(screen.getByTestId('media-fetching')).toBeTruthy()
     await act(async () => {
@@ -200,15 +202,18 @@ describe('image and audio past the relay buffer', () => {
     // Retry goes back to the relay first: the picture is mounted again and the Mac is asked only if it fails to load
     expect(c.asked).toHaveLength(1)
     fireEvent.error(r.container.querySelector('img') as HTMLImageElement)
+    await flush()
     expect(c.asked).toHaveLength(2)
   })
 
   it('Retry on an image the relay still holds reloads it from the relay (a new URL), without asking the Mac', async () => {
+    stubRelay()
     const c = stubClient()
     const att = mk('image', 'image/png', 'photo.png')
     const r = view(att, c)
     const first = (r.container.querySelector('img') as HTMLImageElement).getAttribute('src')
     fireEvent.error(r.container.querySelector('img') as HTMLImageElement) // a network blip
+    await flush()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(fetchTimeoutFor(2048) + 1)
     })
@@ -221,10 +226,13 @@ describe('image and audio past the relay buffer', () => {
   })
 
   it('an audio clip that never comes back says so', async () => {
+    stubRelay()
     const c = stubClient()
     const att = mk('audio', 'audio/mp4', 'reply.m4a')
     const r = view(att, c)
     fireEvent.error(r.container.querySelector('audio') as HTMLAudioElement)
+    await flush()
+    expect(c.asked).toEqual([att.media_id])
     await act(async () => {
       await vi.advanceTimersByTimeAsync(fetchTimeoutFor(2048) + 1)
     })

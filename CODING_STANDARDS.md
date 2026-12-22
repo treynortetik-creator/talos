@@ -4,7 +4,9 @@ The one home of the failure classes: the ten that produced most review findings,
 to miss (Trust, Environment). Every other file (`docs/AGENT-GUIDE.md`, the `talos-build` skill, a builder's brief, a reviewer's brief)
 points here and does not copy the text. If a class changes, change it here only.
 
-**Builders:** test only the classes your change touches, and write those tests before you push. **Reviewers:** judge the
+A check is something you do and report. [`docs/TESTING.md`](docs/TESTING.md) says when it becomes a kept test.
+
+**Builders:** do the checks of the classes your change touches before you push. **Reviewers:** judge the
 diff against every class below.
 
 **Enforced by** says what stops a break of the rule today, so nobody assumes a check exists that does not:
@@ -22,14 +24,14 @@ diff against every class below.
 ### 1. Claimed but not there
 
 - **Rule:** every PR, doc, UI or report claim and every spec item is true and reachable in the real app.
-- **Test:** drive each new feature from its real entry point; cite the test behind each claim.
+- **Check:** drive each new feature from its real entry point; cite the test behind each claim.
 - **Enforced by:** partly, hook: the `Verified:` trailer check (`scripts/verified-trailer.sh`, run by `scripts/pre-push.sh`;
   it logs only, because `enforce` is not switched on). Whether a claim is true: reviewer only.
 
 ### 2. Two sides disagree
 
 - **Rule:** accept what real, older and newer peers send; parse strictly only what you must, and let one unknown value degrade one item, never the whole frame.
-- **Test:** run real captured output, an old frame and an unknown value through the real parser.
+- **Check:** run real captured output, an old frame and an unknown value through the real parser.
 - **Enforced by:** reviewer only. The old-client step and its specs went with the browser tests (2026-12-11); an older page is
   tried by hand against the saved web bundle (`docs/OLD-CLIENT.md`).
 
@@ -37,13 +39,13 @@ diff against every class below.
 
 - **Rule:** trust proven identity only, never a name, a client-sent id, a reusable number or a null match. Approvals bind
   what was shown.
-- **Test:** a second caller reusing the first one's id or name is refused.
+- **Check:** a second caller reusing the first one's id or name is refused.
 - **Enforced by:** reviewer only.
 
 ### 4. Tests that prove the mock
 
 - **Rule:** a test must fail when the code breaks; a fake must refuse what the real system refuses.
-- **Test:** run the suite against the real component where you can. A test that answers a review finding is shown red
+- **Check:** run the suite against the real component where you can. A test that answers a review finding is shown red
   first: break the code, watch it fail, restore it.
 - **Enforced by:** partly. Gate check: the timing lint (`scripts/timing-lint.ts`; a skipped test needs `// skip: <why>`).
   Test: the leak guard (`packages/testkit/src/leak-guard.ts`) fails a test file that leaves cwd, env, the clock or timers
@@ -54,34 +56,34 @@ diff against every class below.
 ### 5. Silent failure
 
 - **Rule:** an error never reads as empty, skipped, OK or sent.
-- **Test:** force each failure and assert the owner sees it.
+- **Check:** force each failure and assert the owner sees it.
 - **Enforced by:** reviewer only.
 
 ### 6. Unhappy UI states
 
 - **Rule:** any screen change works at phone width. A new screen also works by keyboard, in both themes, and when loading,
   empty or failed.
-- **Test:** check phone width in a browser. For a new screen, break it live in a browser at those states, including where focus
+- **Check:** check phone width in a browser. For a new screen, break it live in a browser at those states, including where focus
   lands (an ad-hoc run: no browser spec is kept in CI since 2026-12-11). Unit tests alone do not pass this class.
 - **Enforced by:** reviewer only: no gate or CI step runs a browser.
 
 ### 7. One path skips the guard
 
 - **Rule:** put each rule where UI, API, socket, CLI and agent tools all pass through it.
-- **Test:** drive one refused case through every entry point.
+- **Check:** drive one refused case through every entry point.
 - **Enforced by:** partly, test: the relay's route table (`apps/relay/test/wp8/route-table.test.ts`; the relay refuses to
   start with a route that is not in `packages/protocol/src/http.ts`). Every other guard: reviewer only.
 
 ### 8. Off does not reach live things
 
 - **Rule:** revoke, sign-out, switch-off and restart reach open sockets, running work, child processes and cached state.
-- **Test:** start work, turn it off midway, assert it stops and nothing stale shows.
+- **Check:** start work, turn it off midway, assert it stops and nothing stale shows.
 - **Enforced by:** reviewer only.
 
 ### 9. Time assumptions
 
 - **Rule:** timeouts outlast the work they wrap; clocks jump, days end, machines sleep.
-- **Test:** fake the clock across midnight, a DST change and a sleep; test a peer slower than the timeout.
+- **Check:** fake the clock across midnight, a DST change and a sleep; test a peer slower than the timeout.
   - A gate that ignores early input (an arming delay) is tested at the moment it arms, not by tapping and hoping it is still
     early.
   - Playwright's evaluate and locator calls carry user activation, so no Playwright call may sit between a gesture-gated UI
@@ -93,7 +95,7 @@ diff against every class below.
 ### 10. Races
 
 - **Rule:** assume a second process or a retry at any time. Check and act atomically; side effects run once.
-- **Test:** run one action twice at once and kill one midway: one winner, nothing lost.
+- **Check:** run one action twice at once and kill one midway: one winner, nothing lost.
 - **Enforced by:** reviewer only.
 
 ## Two classes the reviewer eval showed are easy to miss

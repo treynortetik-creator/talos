@@ -115,7 +115,7 @@ export async function onGet(this: ScheduleService, f: Of<'schedule.get'>, d: Dis
   this.ctx.transport.sendEphemeral(scheduleDetailFrame(this.now(), f.request_id, detail, report))
 }
 
-/** Combine Chronos history with the bridge's annotated session runs before taking the ten newest. */
+/** Combine Chronos history with the bridge's annotated session runs before taking the ten newest; a wake at its own time. */
 export function withRuns(this: ScheduleService, detail: ScheduleDetailT): ScheduleDetailT {
   const byId = new Map<string, ScheduleRunT>()
   const complete = detail.runs.filter((r): r is ScheduleRunT =>
@@ -140,7 +140,9 @@ export function withRuns(this: ScheduleService, detail: ScheduleDetailT): Schedu
     })
   }
   const runs = [...byId.values()].sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at)).slice(0, 10)
-  return { ...detail, runs }
+  const schedule = this.wakeMe.shown(detail.schedule)
+  if (schedule === detail.schedule) return { ...detail, runs }
+  return { ...detail, schedule, next_runs: schedule.next_run ? [schedule.next_run] : [], runs }
 }
 
 export function readOnly(this: ScheduleService, d: Discovered, snap: ScheduleSnapshotT | null): string | null {

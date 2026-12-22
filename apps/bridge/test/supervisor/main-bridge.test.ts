@@ -107,7 +107,11 @@ test(
 type Params = ConstructorParameters<typeof StdioClientTransport>[0]
 async function hosted(
   audit: (e: string, f?: Record<string, string>) => void,
-  extra: { makeTransport?: (p: Params) => StdioClientTransport; lockStartOf?: (pid: number) => string | null } = {},
+  extra: {
+    makeTransport?: (p: Params) => StdioClientTransport
+    lockStartOf?: (pid: number) => string | null
+    slowMs?: number
+  } = {},
 ) {
   const phone = await startHarness({ startBridge: false })
   const { home } = phone
@@ -173,26 +177,174 @@ test(
 )
 
 test(
-  'a bridge that keeps dying is retried with doubling delays and then given up on',
+  'a bridge that keeps dying is retried with doubling delays, and after eight in a row only slowly, for as long as it takes',
   async () => {
     const events: Array<[string, Record<string, string> | undefined]> = []
-    let launches = 0
+    let fault = false
     const h = await hosted((e, f) => events.push([e, f]), {
-      // the first launch is real; every relaunch fails at start
+      slowMs: t(1500),
+      // the first launch is real; every relaunch fails at start until the fault is over
       makeTransport: (p) => {
-        if (launches++ === 0) return new StdioClientTransport(p)
+        if (!fault) return new StdioClientTransport(p)
         return new StdioClientTransport({ ...p, command: 'false', args: [] })
       },
     })
     try {
       await h.bridge.attach(h.options, h.home)
-      process.kill(h.holder()!.pid, 'SIGKILL')
-      await waitFor(() => events.some(([e]) => e === 'main_bridge_restart_gave_up'), 20_000, 'gave up')
-      const delays = events.filter(([e]) => e === 'main_bridge_restart_failed').map(([, f]) => Number(f?.delay_ms))
-      expect(delays.slice(0, 3)).toEqual([20, 40, 80])
-      const total = events.length
-      await sleep(t(400)) // timing-ok: negative window: after giving up nothing more is audited
-      expect(events).toHaveLength(total)
+      const first = h.holder()!
+      fault = true
+      process.kill(first.pid, 'SIGKILL')
+      const delays = () =>
+        events.filter(([e]) => e === 'main_bridge_restart_failed').map(([, f]) => Number(f?.delay_ms))
+      await waitFor(() => delays().length >= 10, 30_000, 'two slow tries')
+      expect(delays().slice(0, 3)).toEqual([20, 40, 80])
+      expect(delays().slice(8, 10)).toEqual([t(1500), t(1500)])
+      expect(events.filter(([e]) => e === 'main_bridge_restart_slowed')).toEqual([
+        ['main_bridge_restart_slowed', { why: 'exited', attempts: '8' }],
+      ])
+      fault = false
+      await waitFor(() => events.some(([e]) => e === 'main_bridge_restarted'), 15_000, 'the bridge is back by itself')
+      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
+      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  },
+  t(60_000),
+)
+
+test(
+  'a new start of Main (Restart agent on the phone) does not wait for the next slow try',
+  async () => {
+    const events: string[] = []
+    let fault = false
+    const h = await hosted((e) => events.push(e), {
+      slowMs: 3_600_000,
+      makeTransport: (p) => new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p),
+    })
+    try {
+      await h.bridge.attach({ ...h.options }, h.home) // attach puts its own server in the options it is given
+      const first = h.holder()!
+      fault = true
+      process.kill(first.pid, 'SIGKILL')
+      await waitFor(() => events.includes('main_bridge_restart_slowed'), 20_000, 'only slow tries left')
+      fault = false
+      await h.bridge.attach(h.options, h.home)
+      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
+      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  },
+  t(45_000),
+)
+
+test(
+  'a start of Main that fails on the dead bridge does not end the tries: the bridge comes back by itself',
+  async () => {
+    const events: string[] = []
+    let fault = false
+    const h = await hosted((e) => events.push(e), {
+      slowMs: 300,
+      makeTransport: (p) => new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p),
+    })
+    try {
+      await h.bridge.attach({ ...h.options }, h.home)
+      const first = h.holder()!
+      fault = true
+      process.kill(first.pid, 'SIGKILL')
+      await waitFor(() => events.includes('main_bridge_restart_slowed'), 20_000, 'only slow tries left')
+      // twice: the second one finds no bridge that ran, only the one still being retried
+      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
+      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
+      fault = false
+      await waitFor(() => events.includes('main_bridge_restarted'), 20_000, 'the bridge is back')
+      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
+      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  },
+  t(60_000),
+)
+
+test(
+  'the owner’s Restart closes the bridge, and the start after it fails: the bridge still comes back by itself',
+  async () => {
+    const events: string[] = []
+    let fault = false
+    const h = await hosted((e) => events.push(e), {
+      makeTransport: (p) => new StdioClientTransport(fault ? { ...p, command: 'false', args: [] } : p),
+    })
+    try {
+      await h.bridge.attach({ ...h.options }, h.home)
+      const first = h.holder()!
+      fault = true
+      await h.bridge.closeForRestart()
+      expect(h.bridge.owns(first.pid)).toBe(false)
+      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
+      await waitFor(() => events.includes('main_bridge_restart_failed'), 10_000, 'it is tried again without a tap')
+      fault = false
+      await waitFor(() => events.includes('main_bridge_restarted'), 20_000, 'the bridge is back')
+      await waitFor(() => (h.holder()?.pid ?? first.pid) !== first.pid, 5000, 'its pid file')
+      expect(h.bridge.owns(h.holder()!.pid)).toBe(true)
+    } finally {
+      await h.stop()
+    }
+  },
+  t(60_000),
+)
+
+test(
+  'a first start that fails hosts nothing and retries nothing: there was no bridge to bring back',
+  async () => {
+    let launches = 0
+    const h = await hosted(() => {}, {
+      slowMs: 50,
+      makeTransport: (p) => {
+        launches++
+        return new StdioClientTransport({ ...p, command: 'false', args: [] })
+      },
+    })
+    try {
+      await expect(h.bridge.attach({ ...h.options }, h.home)).rejects.toThrow()
+      await sleep(t(400)) // timing-ok: negative window: several base and slow delays
+      expect(launches).toBe(1)
+    } finally {
+      await h.stop()
+    }
+  },
+  t(30_000),
+)
+
+test(
+  'close() while a start of Main is failing ends it: the bridge that ran before is not brought back',
+  async () => {
+    const events: string[] = []
+    let made = 0
+    class SlowFail extends StdioClientTransport {
+      override async start() {
+        await sleep(t(300)) // timing-ok: holds the launch open so close() lands during it
+        throw new Error('does not start')
+      }
+    }
+    const h = await hosted((e) => events.push(e), {
+      slowMs: 50,
+      makeTransport: (p) => (++made === 1 ? new StdioClientTransport(p) : new SlowFail(p)),
+    })
+    try {
+      await h.bridge.attach({ ...h.options }, h.home)
+      // caught by hand: expect().rejects would wait here, and close() has to land while the start is still open
+      const failed = h.bridge.attach({ ...h.options, env: { ...h.options.env, OTHER: '1' } }, h.home).then(
+        () => 'started',
+        (e: Error) => e.constructor.name,
+      )
+      await waitFor(() => made === 2, 10_000, 'the second start')
+      await h.bridge.close()
+      expect(await failed).toBe('Cancelled')
+      await sleep(t(400)) // timing-ok: negative window: several base and slow delays
+      expect(made).toBe(2)
+      expect(events).toEqual([])
     } finally {
       await h.stop()
     }

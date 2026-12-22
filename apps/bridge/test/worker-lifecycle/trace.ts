@@ -131,7 +131,7 @@ function clean(events: TraceEvent[], home: string): TraceEvent[] {
   let text = maskMachine(JSON.stringify(events), { home, tmp: tmpdir(), realTmp: realpathSync(tmpdir()) })
   // a temp file's random suffix, and the random id a dialog card gets
   const ids = new Map<string, string>()
-  text = text.replace(/\.[a-z0-9]{6,12}\.tmp/g, '.<rand>.tmp')
+  text = text.replace(/\.[a-z0-9]{6,16}\.tmp/g, '.<rand>.tmp')
   text = text.replace(/"id":"([A-Za-z0-9_-]{22})"/g, (_m, id: string) => {
     if (!ids.has(id)) ids.set(id, `<id:${ids.size + 1}>`)
     return `"id":"${ids.get(id)}"`

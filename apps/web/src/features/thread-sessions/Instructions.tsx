@@ -3,8 +3,9 @@
 // shapes the thread's next sessions. Loaded on Edit, not each time the sheet opens. A save goes over the file it was loaded
 // from only: when the file changed meanwhile (the agent may edit its own instructions) the Mac refuses and the owner reloads.
 // A change made outside Settings is shown as a diff against the last save from here, never refused.
+// Unsaved words live in `useInstructionsDraft`, held by the page around the tabs: a closed tab unmounts this component.
 import { AGENTS_MD_FEATURE, AGENTS_MD_WORDING, type ThreadT } from '@talos-app/protocol'
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { TalosClientError, useTalos, useTalosClient } from '../../lib/client.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Button, Textarea } from '../../ui/index.ts'
@@ -31,16 +32,50 @@ type Loaded = { sha: string | null; text: string; outsideDiff?: string; crlf: bo
 const withEndings = (text: string, crlf: boolean) => (crlf ? text.replace(/\r?\n/g, '\r\n') : text)
 const shown = (text: string) => text.replace(/\r\n/g, '\n')
 
-export function Instructions({ thread }: { thread: ThreadT }) {
-  const am = useTalosClient().agentsMd
-  const on = useFeature(AGENTS_MD_FEATURE) !== 'off'
-  const macOnline = useTalos((s) => s.presence.bridge_online)
-  const id = useId()
+/** The open editor: the file as loaded (its sha is what a save is checked against), the owner's text, and what is going on. */
+export function useInstructionsDraft() {
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<{ text: string; tone: 'ok' | 'error'; stale?: boolean } | null>(null)
   const [tooLarge, setTooLarge] = useState(false)
+  const onScreen = useRef(false)
+  // A load or save that ends with the editor off screen closes it too, unless words are unsaved. How it went stays in the
+  // note, except the one that points at the editor's own text.
+  useEffect(() => {
+    if (busy || onScreen.current || (loaded && draft !== shown(loaded.text))) return
+    setLoaded(null)
+    setTooLarge(false)
+    setNote((n) => (n?.text === INSTRUCTIONS_TEXT.kept ? null : n))
+  }, [busy, loaded, draft])
+  return { loaded, setLoaded, draft, setDraft, busy, setBusy, note, setNote, tooLarge, setTooLarge, onScreen }
+}
+export type InstructionsDraft = ReturnType<typeof useInstructionsDraft>
+
+/** `kept`: the draft of a page that can unmount this editor and show it again; without one the words go with the editor. */
+export function Instructions({ thread, kept }: { thread: ThreadT; kept?: InstructionsDraft }) {
+  const am = useTalosClient().agentsMd
+  const on = useFeature(AGENTS_MD_FEATURE) !== 'off'
+  const macOnline = useTalos((s) => s.presence.bridge_online)
+  const id = useId()
+  const own = useInstructionsDraft()
+  const { loaded, setLoaded, draft, setDraft, busy, setBusy, note, setNote, tooLarge, setTooLarge, onScreen } =
+    kept ?? own
+  // Leaving with nothing unsaved closes the editor, so the next Edit loads the file as it is then (in the folder it is then).
+  const leave = useRef(() => {})
+  leave.current = () => {
+    if (busy || (loaded && draft !== shown(loaded.text))) return
+    setLoaded(null)
+    setNote(null)
+    setTooLarge(false)
+  }
+  useEffect(() => {
+    onScreen.current = true
+    return () => {
+      onScreen.current = false
+      leave.current()
+    }
+  }, [onScreen])
   if (!am || !on || thread.session !== 'dedicated') return null
   const hasFolder = typeof thread.session_opts?.cwd === 'string' && thread.session_opts.cwd !== ''
 

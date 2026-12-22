@@ -1,13 +1,13 @@
 // search.query and the context-view paging (docs/V2-FEATURES.md V3.1 queries, V3.2). Raw owner input never reaches MATCH:
-// `buildFtsQuery` makes every term a quoted literal and the expression is a bound parameter.
+// `planQuery` makes every term a quoted literal or a LIKE pattern, always a bound parameter.
 
 import type { Database } from 'bun:sqlite'
 import { createHash } from 'node:crypto'
 import {
-  buildFtsQuery,
   type FrameOf,
   type MessageT,
   newUlid,
+  runPattern,
   SEARCH_LIMITS,
   type SearchHitT,
   type SearchMatchInT,
@@ -18,6 +18,7 @@ import { ReadError, type SearchService } from '../v2-seams.ts'
 import { clean, namedAttachments, SENTINEL_CLOSE, SENTINEL_OPEN } from './columns.ts'
 import { FILE_BREAK, LEGACY_FILE_BREAK } from './files.ts'
 import type { SearchIndexer } from './indexer.ts'
+import { planQuery, type QueryPlan } from './plan.ts'
 import { BM25_WEIGHTS, FTS_COLUMNS } from './schema.ts'
 
 const DAY = 24 * 3600_000
@@ -147,6 +148,19 @@ export function windowOf(highlighted: string): { snippet: string; marks: Array<[
   return { snippet: `${lead}${out}${trail}`, marks }
 }
 
+const HIGHLIGHTED = new RegExp(`(${SENTINEL_OPEN}[^${SENTINEL_CLOSE}]*${SENTINEL_CLOSE})`)
+
+/** Puts the highlight sentinels around each run as well, outside what is highlighted already. */
+function markRuns(text: string, patterns: RegExp[]): string {
+  let out = text
+  for (const p of patterns)
+    out = out
+      .split(HIGHLIGHTED)
+      .map((part, i) => (i % 2 ? part : part.replace(p, `${SENTINEL_OPEN}$&${SENTINEL_CLOSE}`)))
+      .join('')
+  return out
+}
+
 export type QueryDeps = {
   db: Database
   store: HistoryStore
@@ -171,23 +185,40 @@ export function createQuery(d: QueryDeps) {
   const indexState = (): 'ready' | 'indexing' | 'dirty' =>
     d.indexer.dirty() ? 'dirty' : d.indexer.behind() > 0 || filesPending() ? 'indexing' : 'ready'
 
-  function candidates(match: string, f: Filters, order: 'bm' | 'ord', after: number | null, limit: number): Cand[] {
+  function candidates(plan: QueryPlan, f: Filters, order: 'bm' | 'ord', after: number | null, limit: number): Cand[] {
     const fs = filterSql(f)
-    const sql = `SELECT msg_fts_v2.rowid AS ord, bm25(msg_fts_v2, ${BM25_WEIGHTS}) AS bm, m.created_at AS created_at
+    // without a word in the index there is nothing to rank by: the newest come first
+    const bm = plan.match === null ? '-1.0' : `bm25(msg_fts_v2, ${BM25_WEIGHTS})`
+    const sql = `SELECT msg_fts_v2.rowid AS ord, ${bm} AS bm, m.created_at AS created_at
       FROM msg_fts_v2 JOIN messages m ON m.ord = msg_fts_v2.rowid
-      WHERE msg_fts_v2 MATCH ?${fs.sql}${after !== null ? ' AND m.ord < ?' : ''}
+      WHERE ${plan.where}${fs.sql}${after !== null ? ' AND m.ord < ?' : ''}
       ORDER BY ${order === 'bm' ? 'bm ASC, julianday(m.created_at) DESC, m.ord DESC' : 'm.ord DESC'} LIMIT ?`
-    const args: Array<string | number> = [match, ...fs.args, ...(after !== null ? [after] : []), limit]
+    const args: Array<string | number> = [...plan.args, ...fs.args, ...(after !== null ? [after] : []), limit]
     return db.query(sql).all(...args) as Cand[]
   }
 
-  function hitFor(c: Cand, match: string): SearchHitT | null {
-    const row = db
-      .query(
-        `SELECT ${FTS_COLUMNS.map((_, i) => `highlight(msg_fts_v2, ${i}, '${SENTINEL_OPEN}', '${SENTINEL_CLOSE}') AS c${i}`).join(', ')}
-         FROM msg_fts_v2 WHERE msg_fts_v2 MATCH ? AND rowid = ?`,
-      )
-      .get(match, c.ord) as Record<string, string> | null
+  /** The row's columns, with the sentinels around what `match` finds in them (none without a match). */
+  function columnsFor(ord: number, match: string | null): Record<string, string> | null {
+    const cols = FTS_COLUMNS.map((c, i) =>
+      match === null
+        ? `${c} AS c${i}`
+        : `highlight(msg_fts_v2, ${i}, '${SENTINEL_OPEN}', '${SENTINEL_CLOSE}') AS c${i}`,
+    ).join(', ')
+    return db
+      .query(`SELECT ${cols} FROM msg_fts_v2 WHERE ${match === null ? '' : 'msg_fts_v2 MATCH ? AND '}rowid = ?`)
+      .get(...(match === null ? [ord] : [match, ord])) as Record<string, string> | null
+  }
+
+  function hitFor(c: Cand, plan: QueryPlan, patterns: RegExp[]): SearchHitT | null {
+    let row = columnsFor(c.ord, plan.match)
+    if (row && patterns.length) {
+      for (const name of plan.columns) {
+        const key = `c${FTS_COLUMNS.indexOf(name)}`
+        row[key] = markRuns(row[key] ?? '', patterns)
+      }
+      const marked = Object.values(row).some((v) => v.includes(SENTINEL_OPEN))
+      if (!marked && plan.typedMatch) row = columnsFor(c.ord, plan.typedMatch) ?? row
+    }
     const mrow = db.query('SELECT json, seq FROM messages WHERE ord = ?').get(c.ord) as {
       json: string
       seq: number | null
@@ -231,13 +262,13 @@ export function createQuery(d: QueryDeps) {
     return hit
   }
 
-  function countCap(match: string, f: Filters): number {
+  function countCap(plan: QueryPlan, f: Filters): number {
     const fs = filterSql(f)
     const r = db
       .query(
-        `SELECT COUNT(*) AS n FROM (SELECT 1 FROM msg_fts_v2 JOIN messages m ON m.ord = msg_fts_v2.rowid WHERE msg_fts_v2 MATCH ?${fs.sql} LIMIT ${SEARCH_LIMITS.totalEstimateCap})`,
+        `SELECT COUNT(*) AS n FROM (SELECT 1 FROM msg_fts_v2 JOIN messages m ON m.ord = msg_fts_v2.rowid WHERE ${plan.where}${fs.sql} LIMIT ${SEARCH_LIMITS.totalEstimateCap})`,
       )
-      .get(match, ...fs.args) as { n: number }
+      .get(...plan.args, ...fs.args) as { n: number }
     return r.n
   }
 
@@ -246,7 +277,7 @@ export function createQuery(d: QueryDeps) {
 
     async query(f: FrameOf<'search.query'>): Promise<Body> {
       const t0 = Date.now()
-      const q = buildFtsQuery(f.q)
+      const plan = planQuery(f.q, f.filters.from !== 'any')
       const empty = (): Body => ({
         hits: [],
         next_cursor: null,
@@ -254,10 +285,8 @@ export function createQuery(d: QueryDeps) {
         took_ms: Date.now() - t0,
         index: indexState(),
       })
-      if (!q.match) return empty()
-      // Scope the entire expression, including NOT terms, before ranking, counting and highlighting.
-      const match = f.filters.from === 'any' ? q.match : `-{share share_names share_files} : (${q.match})`
-      const hash = qhash(match, f.filters, f.sort)
+      if (!plan) return empty()
+      const hash = qhash(JSON.stringify([plan.where, plan.args]), f.filters, f.sort)
       let cur: Record<string, unknown> | null = null
       if (f.cursor) {
         cur = unb64(f.cursor)
@@ -273,12 +302,12 @@ export function createQuery(d: QueryDeps) {
           const prior = cur && typeof cur.n === 'number' ? cur.n : 0
           const allowance = Math.max(0, SEARCH_LIMITS.newestCap - prior)
           const take = Math.min(f.limit, allowance)
-          const rows = candidates(match, f.filters, 'ord', after, take + 1)
+          const rows = candidates(plan, f.filters, 'ord', after, take + 1)
           const more = rows.length > take && prior + take < SEARCH_LIMITS.newestCap
           picked = rows.slice(0, take)
           const last = picked[picked.length - 1]
           next = more && last ? b64({ o: last.ord, s: 'newest', h: hash, n: prior + picked.length }) : null
-          total = countCap(match, f.filters)
+          total = countCap(plan, f.filters)
         } else {
           // The first page keeps its ranking (the order of the ords) under a short key that the cursor carries. Later pages
           // page through that kept order, so a row re-indexed between two pages (a transcript or file text arrives, or an
@@ -299,13 +328,13 @@ export function createQuery(d: QueryDeps) {
             snapshots.set(cur.k, kept)
           }
           const seen = cur && typeof cur.m === 'number' ? cur.m : null
-          const all = candidates(match, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
+          const all = candidates(plan, f.filters, 'bm', null, SEARCH_LIMITS.relevanceCap)
           const off = cur && typeof cur.o === 'number' ? cur.o : 0
           if (kept) {
             const byOrd = new Map(all.map((r) => [r.ord, r]))
             // cut the page by snapshot position first; a row that no longer matches drops out of this page only
             picked = kept.ords.slice(off, off + f.limit).flatMap((o) => byOrd.get(o) ?? [])
-            total = countCap(match, f.filters)
+            total = countCap(plan, f.filters)
             next =
               off + f.limit < kept.ords.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: seen ?? 0, k: cur?.k })
@@ -332,11 +361,12 @@ export function createQuery(d: QueryDeps) {
               off + f.limit < scored.length
                 ? b64({ o: off + f.limit, s: 'relevance', h: hash, m: newest, ...(key ? { k: key } : {}) })
                 : null
-            total = countCap(match, f.filters)
+            total = countCap(plan, f.filters)
           }
         }
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
-        const hits = picked.map((c) => hitFor(c, match)).filter((h): h is SearchHitT => h !== null)
+        const patterns = plan.runs.map(runPattern)
+        const hits = picked.map((c) => hitFor(c, plan, patterns)).filter((h): h is SearchHitT => h !== null)
         if (Date.now() - t0 > budget) throw new ReadError('search_unavailable', 'Search took too long. Try again.')
         return { hits, next_cursor: next, total_estimate: total, took_ms: Date.now() - t0, index: indexState() }
       } catch (e) {

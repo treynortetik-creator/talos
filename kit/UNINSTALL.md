@@ -16,13 +16,15 @@ What to remove, in order. Nothing here happens automatically; that is on purpose
    Everything else in that folder is kept and printed as `kept <name> (not the kit's)`: the Talos app's data
    (`app/`, `action-rules.yaml`, `brand.json`), and anything you or another tool put there (`secrets/`,
    `browser/`, `voice/`, notes). Delete those by hand when you are sure.
+   `chronos-dir` says where Chronos is, so it stays while Chronos is still installed; the next command removes it with Chronos.
    `--purge-app` also deletes the app's data (`app/`, `action-rules.yaml`, `brand.json`). It asks first, before
    anything else changes: type `purge-app` on a real terminal (piped input and `--yes` are refused, and a wrong
    answer leaves everything untouched). It still never deletes entries it does not know; it lists them for you.
 
    If you want Chronos gone as well: `./uninstall.sh --remove-chronos` (unloads its two launchd agents
    and keeps your data), or `--purge-chronos` (also deletes `~/.chronos` and `~/.config/chronos`,
-   **including jobs that are not Talos's**).
+   **including jobs that are not Talos's**). A Chronos you set up yourself, from a folder Talos does not know, is left
+   alone; the command then says which folder it runs from.
 
    Check: `launchctl list | grep -i chronos` should print nothing, and `ls ~/Library/LaunchAgents | grep -i chronos`
    should print nothing.

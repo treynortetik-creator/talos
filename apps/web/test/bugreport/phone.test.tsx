@@ -62,6 +62,11 @@ describe('BugReporter on a phone', () => {
     expect(d.getByText('Keys and sign-in codes are removed. Nothing is sent until you tap Send.')).toBeTruthy()
   })
 
+  it('fills the whole screen: the shared dialog height cap does not apply', () => {
+    mount()
+    expect(dialog().className).not.toMatch(/max-h-\[calc/)
+  })
+
   it('the header leaves room for the status bar', () => {
     mount()
     expect(within(dialog()).getByTestId('bug-phone-header').className).toContain('env(safe-area-inset-top)')

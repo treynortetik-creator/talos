@@ -1,6 +1,6 @@
 // relay_expires_at: the relay's own expiry beside a card, outside its binding (bug hunt relay #12).
 import { describe, expect, it } from 'vitest'
-import { badgeCount, bindingFrom, Card, cardExpiryMs } from '../src/index.ts'
+import { badgeCount, bindingFrom, Card, cardExpiryMs, payloadHash } from '../src/index.ts'
 
 const base = Card.parse({
   id: 'c_01JBF3V7Q8K2M4N6P8R0S2T401',
@@ -40,8 +40,10 @@ describe('relay_expires_at', () => {
 
   it('the badge counts a card by the relay expiry too, so the icon agrees with Needs you', () => {
     const now = Date.parse('2026-11-10T10:15:00.000Z') // past expires_at, before relay_expires_at
-    const slowMac = { ...base, relay_expires_at: '2026-11-10T10:25:00.000Z' }
+    // signed with the right hash: the badge leaves out a card whose hash does not match what it shows
+    const sign = (c: typeof base) => ({ ...c, payload_hash: payloadHash(bindingFrom(c)) })
+    const slowMac = sign({ ...base, relay_expires_at: '2026-11-10T10:25:00.000Z' })
     expect(badgeCount({ cards: [slowMac], unread: {}, threads: [] }, now)).toBe(1)
-    expect(badgeCount({ cards: [base], unread: {}, threads: [] }, now)).toBe(0)
+    expect(badgeCount({ cards: [sign(base)], unread: {}, threads: [] }, now)).toBe(0)
   })
 })

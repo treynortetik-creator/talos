@@ -7,6 +7,7 @@ import { capital, hostWords, useHost } from '../../lib/hostWords.ts'
 import { Button, Input } from '../../ui/index.ts'
 import { Link } from '../../ui/link.tsx'
 import type { SettingsSectionProps } from '../contracts.ts'
+import { useAgentRestartable } from '../settings/offline.ts'
 import { connectionRefusal, friendlyPatchError } from '../threads/manage/useThreadPatch.ts'
 import { AgentRecover } from './AgentRecover.tsx'
 import { getAgentDraftState, setAgentDraft, useEffectiveAgentDraft } from './draftStore.ts'
@@ -51,8 +52,16 @@ export function AgentSettingsSection({
   const zoneList = useMemo(zones, [])
   const host = useHost()
   const words = hostWords(host)
+  const restartable = useAgentRestartable()
 
-  if (!config || !draft) return <p className="p-4 text-text-2">Waiting for {words.computer} to share its settings…</p>
+  if (!config || !draft)
+    return (
+      <div className="space-y-4">
+        <p className="p-4 text-text-2">Waiting for {words.computer} to share its settings…</p>
+        {/* a disconnected agent shares nothing: the way to bring it back must not wait for it */}
+        {page === 'names' ? null : <AgentRecover />}
+      </div>
+    )
   const locked = readOnly
   const set = (p: Partial<AgentDraft>) => {
     setMessage(null)
@@ -105,7 +114,8 @@ export function AgentSettingsSection({
       <h2 className="m-0 font-display text-xl font-semibold">{page === 'names' ? 'Names' : 'Agent'}</h2>
       {locked && readOnlyWhy === 'mac' ? (
         <p role="status" className="rounded-card border border-line p-3 text-sm text-text-2">
-          {capital(words.computer)} is offline, so these settings are read-only until it's back.
+          {restartable ? 'The agent is disconnected' : `${capital(words.computer)} is offline`}, so these settings are
+          read-only until it's back.
         </p>
       ) : null}
 

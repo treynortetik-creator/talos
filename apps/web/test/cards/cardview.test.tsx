@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CardDeepLink } from '../../src/features/cards/CardDeepLink.tsx'
 import { collapseLine, editsFromDraft, isAltered, RESULT_OVERDUE_MS } from '../../src/features/cards/logic.ts'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
 const view = (card: ReturnType<typeof makeCard>) => <LiveCard id={card.id} />
@@ -116,7 +117,7 @@ describe('CardView: pending card', () => {
   it('a long body previews and expands with Show all', async () => {
     const card = makeCard({ body: Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n') })
     renderWith(view(card), setup({ cards: [card] }))
-    await userEvent.click(screen.getByRole('button', { name: 'Show all' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Show all' })))
     expect(screen.getByRole('button', { name: 'Show less' })).toBeTruthy()
   })
 
@@ -124,7 +125,7 @@ describe('CardView: pending card', () => {
     const card = makeCard({ payload: { to: 'events@example.com', n: 1 } })
     renderWith(view(card), setup({ cards: [card] }))
     expect(screen.queryByTestId('card-details')).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
     expect(screen.getByTestId('card-details').textContent).toBe(
       JSON.stringify({ to: 'events@example.com', n: 1 }, null, 2),
     )
@@ -134,7 +135,7 @@ describe('CardView: pending card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Kill draft' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Kill draft' })))
     await waitFor(() => expect(client.store.getState().cards[0]?.state).toBe('done'))
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.type).toBe('card.resolve')
@@ -146,7 +147,7 @@ describe('CardView: pending card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     await waitFor(() => expect(screen.getByTestId('collapse-line').textContent).toMatch(/^✓ Sent/))
   })
 
@@ -156,7 +157,7 @@ describe('CardView: pending card', () => {
     renderWith(view(card), client)
     const button = screen.getByRole('button', { name: 'Publish' })
     expect(button.textContent).not.toMatch(/face id|passkey/i)
-    await userEvent.click(button)
+    await userEvent.click(armed(button))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.action).toBe('primary')
@@ -169,10 +170,10 @@ describe('CardView: pending card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
-    await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
+    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
+    await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
     await userEvent.type(screen.getByRole('textbox', { name: /What should Talos change/ }), 'shorter please')
-    await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send note' })))
     await waitFor(() => expect(screen.getByTestId('collapse-line').textContent).toMatch(/^↻ Asked Talos/))
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.action).toBe('revise')
@@ -183,12 +184,12 @@ describe('CardView: pending card', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
-    await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
+    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
+    await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
     const box = screen.getByRole('textbox', { name: /What should Talos change/ })
-    await userEvent.click(box)
+    await userEvent.click(armed(box))
     await userEvent.paste('w'.repeat(2001))
-    await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send note' })))
     expect((await screen.findByRole('alert')).textContent).toMatch(/2,000/)
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
   })
@@ -199,11 +200,11 @@ describe('CardView: pending card', () => {
     let release: () => void = () => {}
     client.resolveCard = () => new Promise<never>((_, reject) => (release = () => reject(new Error('stop'))))
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: /^More actions for/ }))
-    await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
+    await userEvent.click(armed(screen.getByRole('button', { name: /^More actions for/ })))
+    await userEvent.click(armed(screen.getByRole('menuitem', { name: /Tell Talos what to change/ })))
     const box = screen.getByRole('textbox', { name: /What should Talos change/ }) as HTMLTextAreaElement
     await userEvent.type(box, 'First note')
-    await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send note' })))
     await userEvent.type(box, ' Second note')
     expect(box.value).toBe('First note')
     release()
@@ -217,7 +218,7 @@ describe('CardView: pending card', () => {
     // only the clock moves before the tap: the screen still shows the card as live
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(Date.now() + 120_000)
-    fireEvent.click(button)
+    fireEvent.click(armed(button))
     // an earlier tap, or another device, may already have approved it, so nothing is said about what ran
     expect((await screen.findByRole('alert')).textContent).toBe('This card expired, so this tap was not sent.')
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
@@ -231,7 +232,7 @@ describe('CardView: pending card', () => {
       throw new TalosClientError('card_expired')
     }
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toBe('This card expired. Nothing ran.')
   })
 
@@ -243,7 +244,7 @@ describe('CardView: pending card', () => {
       throw new TalosClientError('internal', 'The subject is longer than 200 characters.')
     }
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toBe('The subject is longer than 200 characters.')
   })
 
@@ -255,7 +256,7 @@ describe('CardView: pending card', () => {
       throw new TalosClientError('internal')
     }
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toBe(
       "Didn't hear back. Check whether it ran before trying again.",
     )
@@ -274,7 +275,7 @@ describe('CardView: pending card', () => {
       throw new TalosClientError(code, 'from the client')
     }
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toMatch(copy)
     expect(screen.queryByTestId('collapse-line')).toBeNull()
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
@@ -307,7 +308,7 @@ describe('CardView: pending card', () => {
       throw make(errors)
     }
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toMatch(copy)
     expect(screen.queryByTestId('collapse-line')).toBeNull()
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
@@ -325,7 +326,7 @@ describe('CardView: reconnect', () => {
       throw new errors.NotSentError('internal', "You're offline.")
     }
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toMatch(/You're offline\. Nothing was sent\./)
     act(() => client.setConnection('online'))
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
@@ -339,7 +340,7 @@ describe('CardView: editing', () => {
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
     expect(screen.getByRole('button', { name: 'Send' })).toBeTruthy()
-    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Edit' })))
     const article = screen.getByRole('article')
     expect(article.getAttribute('data-edited-hash')).toBeNull()
     const subject = screen.getByRole('textbox', { name: 'Subj' })
@@ -354,7 +355,7 @@ describe('CardView: editing', () => {
   it('only editable fields get editors', async () => {
     const card = makeCard()
     renderWith(view(card), setup({ cards: [card] }))
-    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Edit' })))
     expect(screen.queryByRole('textbox', { name: 'Cc' })).toBeNull()
     expect(screen.getByRole('textbox', { name: 'Subj' })).toBeTruthy()
   })
@@ -363,10 +364,10 @@ describe('CardView: editing', () => {
     const card = makeCard()
     const client = setup({ cards: [card] })
     renderWith(view(card), client)
-    await userEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Edit' })))
     const body = screen.getByRole('textbox', { name: 'Message body' })
     await userEvent.type(body, ' Thanks!')
-    await userEvent.click(screen.getByRole('button', { name: 'Send edited' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send edited' })))
     await waitFor(() => expect(client.store.getState().cards[0]?.resolution?.edited).toBe(true))
     const frame = client.sent.at(-1) as Record<string, unknown>
     expect(frame.payload_hash).toBe(payloadHash(bindingFrom(card)))

@@ -584,7 +584,10 @@ export class AuthCore {
     )
   }
 
-  /** Inserts a device, or re-enrolls an existing unrevoked one (an unpinned one stays unpinned; a pinned one stays pinned). */
+  /**
+   * Inserts a device, or re-enrolls an existing unrevoked one (an unpinned one stays unpinned; a pinned one stays pinned).
+   * Returns how many sessions a change of passkey ended.
+   */
   upsertDevice(d: {
     id: string
     name: string
@@ -592,21 +595,44 @@ export class AuthCore {
     credentialId: string | null
     binding: string
     codeId: string
-  }): void {
-    this.db
-      .prepare(
-        `insert into auth_devices (id, name, pubkey_jwk, credential_id, binding, code_id, pinned, revoked, created_at)
-         values (?, ?, ?, ?, ?, ?, 0, 0, ?)
-         on conflict(id) do update set name = excluded.name, credential_id = excluded.credential_id,
-           binding = excluded.binding, code_id = excluded.code_id, pinned = auth_devices.pinned`,
-      )
-      .run(d.id, d.name, JSON.stringify(d.pubkeyJwk), d.credentialId, d.binding, d.codeId, this.now())
+  }): number {
+    return this.db.transaction(() => {
+      const old = this.db
+        .prepare('select credential_id from auth_devices where id = ? and revoked = 0')
+        .pluck()
+        .get(d.id) as string | null | undefined
+      this.db
+        .prepare(
+          `insert into auth_devices (id, name, pubkey_jwk, credential_id, binding, code_id, pinned, revoked, created_at)
+           values (?, ?, ?, ?, ?, ?, 0, 0, ?)
+           on conflict(id) do update set name = excluded.name, credential_id = excluded.credential_id,
+             binding = excluded.binding, code_id = excluded.code_id, pinned = auth_devices.pinned, declined = 0`,
+        )
+        .run(d.id, d.name, JSON.stringify(d.pubkeyJwk), d.credentialId, d.binding, d.codeId, this.now())
+      if (!old || old === d.credentialId) return 0
+      // A re-pair under a new passkey leaves the old one behind. This device's sessions that carry it end either way. The
+      // passkey itself, and its other sessions, go once no other unrevoked device uses it: one still waiting for the Mac's y
+      // counts, one the Mac declined does not (declineDevice marks it).
+      let ended = this.endSessions('device_id = ? and credential_id = ?', [d.id, old], 'revoked')
+      const { n } = this.db
+        .prepare(
+          'select count(*) as n from auth_devices where credential_id = ? and (pinned = 1 or ever_pinned = 1 or declined = 0) and revoked = 0 and id != ?',
+        )
+        .get(old, d.id) as { n: number }
+      if (n === 0) {
+        this.db.prepare('delete from auth_credentials where credential_id = ?').run(old)
+        ended += this.endSessions('credential_id = ?', [old], 'revoked')
+      }
+      return ended
+    })()
   }
 
   setPinned(id: string, pinned: boolean): void {
     this.db
-      .prepare('update auth_devices set pinned = ?, ever_pinned = ever_pinned or ? where id = ? and revoked = 0')
-      .run(pinned ? 1 : 0, pinned ? 1 : 0, id)
+      .prepare(
+        'update auth_devices set pinned = ?, ever_pinned = ever_pinned or ?, declined = declined and not ? where id = ? and revoked = 0',
+      )
+      .run(pinned ? 1 : 0, pinned ? 1 : 0, pinned ? 1 : 0, id)
   }
 
   /**
@@ -615,6 +641,8 @@ export class AuthCore {
    * that is pinned, or was ever pinned, still uses the passkey (the same test as cancelPairings): a once-paired device
    * keeps its passkey and its session. The declined device's own session ends only through that route; otherwise it stays,
    * unpinned: it sees the waiting notice and nothing else (and cannot log the owner out, which needs a pinned session).
+   * A never-pinned device is marked declined, so that a later re-pair of another device does not take it for one still
+   * waiting for the y. Its link to the passkey stays: an N answers one code, and a y to another code can still pin it.
    */
   declineDevice(id: string): void {
     const d = this.db
@@ -622,7 +650,7 @@ export class AuthCore {
       .get(id) as { credential_id: string | null; ever_pinned: number } | undefined
     if (!d) return
     this.db.transaction(() => {
-      this.db.prepare('update auth_devices set pinned = 0 where id = ?').run(id)
+      this.db.prepare('update auth_devices set pinned = 0, declined = not ever_pinned where id = ?').run(id)
       if (d.ever_pinned || !d.credential_id) return
       const { n } = this.db
         .prepare(
@@ -639,7 +667,7 @@ export class AuthCore {
   }
 
   /**
-   * Unpins a device, kills its sessions, and drops the passkey credential once no pinned device still uses it.
+   * Unpins a device, kills its sessions, and drops the passkey credential once no pinned (or once-pinned) device uses it.
    * Returns false if the device is unknown.
    */
   revokeDevice(id: string): boolean {
@@ -660,7 +688,9 @@ export class AuthCore {
         .run(id)
       if (d.credentialId) {
         const { n } = this.db
-          .prepare('select count(*) as n from auth_devices where credential_id = ? and pinned = 1 and revoked = 0')
+          .prepare(
+            'select count(*) as n from auth_devices where credential_id = ? and (pinned = 1 or ever_pinned = 1) and revoked = 0',
+          )
           .get(d.credentialId) as { n: number }
         if (n === 0) {
           this.db.prepare('delete from auth_credentials where credential_id = ?').run(d.credentialId)
@@ -692,13 +722,13 @@ export class AuthCore {
     })()
   }
 
-  /** True when another live (pinned, unrevoked) device signs in with the same passkey, so revoking this one leaves that passkey valid. */
+  /** True when another pinned (or once-pinned), unrevoked device uses the same passkey, so revoking this one leaves that passkey valid. */
   sharesPasskey(id: string): boolean {
     const d = this.device(id)
     if (!d?.credentialId) return false
     const { n } = this.db
       .prepare(
-        'select count(*) as n from auth_devices where credential_id = ? and pinned = 1 and revoked = 0 and id != ?',
+        'select count(*) as n from auth_devices where credential_id = ? and (pinned = 1 or ever_pinned = 1) and revoked = 0 and id != ?',
       )
       .get(d.credentialId, id) as { n: number }
     return n > 0

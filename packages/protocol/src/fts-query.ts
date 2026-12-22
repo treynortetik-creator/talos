@@ -2,6 +2,7 @@
 // the result to `MATCH ?` as a bound parameter, and raw owner input never reaches MATCH. Every term becomes an FTS5 string
 // literal ("..." with `"` doubled), so operators, column filters, NEAR(), `*` and `^` typed by the owner are plain text.
 import { z } from 'zod'
+import { hasEmoji, hasWord } from './literal-runs.ts'
 
 /** `[start, end)` UTF-16 offsets into a snippet (search hits and memory hits share it). Never HTML. */
 export const Marks = z.array(z.tuple([z.number().int(), z.number().int()])).max(20)
@@ -44,23 +45,23 @@ const literal = (t: string) => `"${t.replace(/"/g, '""')}"`
  * - The last bare (unquoted, non-negated) term of 2+ characters gets a prefix `*`.
  */
 export function buildFtsQuery(input: string): FtsQuery {
-  const terms = parseQueryTerms(input)
+  // an emoji alone is nothing to the index: it must not take the prefix from a word, or stand as the only term
+  const terms = parseQueryTerms(input).filter((t) => t.quoted || hasWord(t.text))
   const pos = terms.filter((t) => !t.neg)
-  if (pos.length === 0) return { match: null, terms: [] }
-  let lastBare = -1
-  terms.forEach((t, k) => {
-    if (!t.neg && !t.quoted) lastBare = k
-  })
-  const parts: string[] = []
-  terms.forEach((t, k) => {
-    const lit = literal(t.text)
-    if (t.neg) parts.push(`NOT ${lit}`)
-    else parts.push(k === lastBare && [...t.text].length >= 2 ? `${lit}*` : lit)
-  })
-  // FTS5: `a NOT b` is valid, `NOT b a` is not. Positives first, then negatives.
-  const positives = parts.filter((p) => !p.startsWith('NOT '))
-  const negatives = parts.filter((p) => p.startsWith('NOT '))
-  return { match: [...positives, ...negatives].join(' '), terms: pos.map((t) => t.text) }
+  return { match: joinMatch(terms, termLiterals(terms)), terms: pos.map((t) => t.text) }
+}
+
+/** Each term as an FTS5 literal, in order; the last bare word (one the index holds) gets the prefix `*`. */
+export function termLiterals(terms: QueryTerm[]): string[] {
+  const lastBare = terms.findLastIndex((t) => !t.neg && !t.quoted && hasWord(t.text))
+  return terms.map((t, k) => (k === lastBare && [...t.text].length >= 2 ? `${literal(t.text)}*` : literal(t.text)))
+}
+
+/** The MATCH expression, or null without a positive term. FTS5: `a NOT b` is valid, `NOT b a` is not, so positives go first. */
+export function joinMatch(terms: QueryTerm[], literals: string[]): string | null {
+  const positives = literals.filter((_, k) => !terms[k]?.neg)
+  const negatives = literals.filter((_, k) => terms[k]?.neg).map((l) => `NOT ${l}`)
+  return positives.length ? [...positives, ...negatives].join(' ') : null
 }
 
 export type QueryTerm = { text: string; quoted: boolean; neg: boolean }
@@ -97,8 +98,8 @@ export function parseQueryTerms(input: string): QueryTerm[] {
     const m = text.slice(at).match(WORD)
     const word = m ? m[0] : ''
     i = at + Math.max(word.length, 1)
-    // a word is only its letters, digits and inner punctuation; stray quotes inside it are kept as literal characters
-    if (word && /[\p{L}\p{N}]/u.test(word)) terms.push({ text: word, quoted: false, neg })
+    // a word is only its letters, digits, emoji and inner punctuation; stray quotes inside it are kept as literal characters
+    if (hasWord(word) || hasEmoji(word)) terms.push({ text: word, quoted: false, neg })
   }
   return terms
 }

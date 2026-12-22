@@ -96,13 +96,14 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     opts.db ?? openDatabase(env.DATA_DIR, { snapshot: { log: (level, msg, fields) => log[level](fields ?? {}, msg) } })
   const crypto = createCryptoService(env.DATA_KEY)
   const store = new Store(db, crypto, clock, log)
+  store.deleted.atStart(log)
   try {
     checkDataKey(store, crypto)
   } catch (e) {
     if (!opts.db) rollbackFailedStart(db, 'data key check failed') // closes it, and restores the pre-migration snapshot if this boot took one
     throw e
   }
-  const media = new FileMediaStore(env.DATA_DIR, store, crypto, clock)
+  const media = new FileMediaStore(env.DATA_DIR, store, crypto, clock, log)
   const transport: PushTransport =
     opts.transport ??
     (env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY && env.VAPID_SUBJECT
@@ -150,7 +151,8 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
     fileSize(join(env.DATA_DIR, 'relay.sqlite')) +
     bugReportBytes({ db }) +
     pagesBytes({ db }) +
-    snapshotBytes(env.DATA_DIR)
+    snapshotBytes(env.DATA_DIR) +
+    media.orphanBytes()
 
   const health = new HealthWatch({
     store,
@@ -231,6 +233,11 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
       } catch (e) {
         log.error({ err: e instanceof Error ? e.name : 'error' }, 'org page sweep failed')
       }
+      try {
+        media.sweepParked()
+      } catch (e) {
+        log.error({ err: e instanceof Error ? e.name : 'error' }, 'parked media sweep failed')
+      }
       const bytes = volumeBytes()
       if (bytes > env.VOLUME_SOFT_CAP_MB * 1024 * 1024 && clock.now() - lastCapWarn > 86_400_000) {
         lastCapWarn = clock.now()
@@ -293,6 +300,7 @@ export function createRelayServices(opts: CreateOptions): RelayServices {
       sessionWait.stop()
       quietSummary.stop()
       health.stop()
+      hub.helperRestart.stop()
       hub.stop()
       apns?.close()
     },

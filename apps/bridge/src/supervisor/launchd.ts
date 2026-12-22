@@ -1,8 +1,7 @@
 // `talos-app supervise launchd install|status|off`: the supervisor as a LaunchAgent in the user's GUI domain, so Main, the thread
 // sessions and an SDK Main keep running when the Mac app quits (the app does not own the supervisor; launchd does). The shape is
 // the relay's (relay-local-launchd.ts): an idempotent install (same text, no reload), logs under ~/Library/Logs/Talos, launchctl
-// injected so a test never reaches the real one. Nothing secret is written: the plist holds the Talos home and a PATH, and the
-// sign-in token stays in its own file in the home (oauth-token.ts).
+// injected so a test never reaches the real one. Nothing secret is written: the plist holds the Talos home and a PATH.
 import { chmodSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { homedir, userInfo } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'

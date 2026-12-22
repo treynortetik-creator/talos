@@ -248,13 +248,12 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     expect(rows.find((x) => x.startsWith('v='))).toBe('v=yes; really; t= c=1')
     await expect(h.start(l)).rejects.toMatchObject({ code: 'already_running' })
   })
-  it('the token: the launch file names its file and reads it as the pane starts, never holds the token (Pantheon)', async () => {
+  it('the token variables never reach the pane: dropped from the launch file, whatever the environment carried', async () => {
     const { h } = host()
     const d = dir()
     const tokenFile = join(d, 'claude-oauth-token')
     writeFileSync(tokenFile, 'sk' + '-ant-oat01-launchread0000000000000000000000\n', { mode: 0o600 })
-    // the launch file is read before it removes itself: hold a copy by watching the folder (the body is what matters)
-    const l = launch(['sh', '-c', 'echo "tok=$CLAUDE_CODE_OAUTH_TOKEN f=$TALOS_APP_OAUTH_TOKEN_FILE"; sleep 30'], {
+    const l = launch(['sh', '-c', 'echo "tok=[$CLAUDE_CODE_OAUTH_TOKEN] f=[$TALOS_APP_OAUTH_TOKEN_FILE]"; sleep 30'], {
       env: {
         PATH: process.env.PATH ?? '',
         TALOS_APP_OAUTH_TOKEN_FILE: tokenFile,
@@ -266,31 +265,14 @@ describe.skipIf(!haveTmux)('the tmux host (real tmux, private socket)', () => {
     rmSync(body.file)
     expect(text).not.toContain('launchread')
     expect(text).not.toContain('fromtheenvironment')
-    expect(text).toContain(`cat -- '${tokenFile}'`)
+    expect(text).not.toMatch(/export (CLAUDE_CODE_OAUTH_TOKEN|TALOS_APP_OAUTH_TOKEN_FILE)=/)
+    expect(text).not.toContain('cat --')
     await h.start(l)
     const rows = await until(async () => {
       const r = await h.visibleRows()
       return r?.some((x) => x.startsWith('tok=')) ? r : null
     })
-    // the file's token, its trailing newline gone; the file name itself never reaches the agent
-    expect(rows.find((x) => x.startsWith('tok='))).toBe('tok=sk' + '-ant-oat01-launchread0000000000000000000000 f=')
-  })
-  it('the token: a link where the token file should be is never read', async () => {
-    const { h } = host()
-    const d = dir()
-    const real = join(d, 'real')
-    writeFileSync(real, 'sk' + '-ant-oat01-throughalink00000000000000000000\n', { mode: 0o600 })
-    symlinkSync(real, join(d, 'claude-oauth-token'))
-    await h.start(
-      launch(['sh', '-c', 'echo "tok=[$CLAUDE_CODE_OAUTH_TOKEN]"; sleep 30'], {
-        env: { PATH: process.env.PATH ?? '', TALOS_APP_OAUTH_TOKEN_FILE: join(d, 'claude-oauth-token') },
-      }),
-    )
-    const rows = await until(async () => {
-      const r = await h.visibleRows()
-      return r?.some((x) => x.startsWith('tok=')) ? r : null
-    })
-    expect(rows.find((x) => x.startsWith('tok='))).toBe('tok=[]')
+    expect(rows.find((x) => x.startsWith('tok='))).toBe('tok=[] f=[]')
   })
   it('an argument ending in `;` and a folder with `#` arrive exactly as typed', async () => {
     const { h } = host()

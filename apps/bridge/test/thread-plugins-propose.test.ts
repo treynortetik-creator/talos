@@ -60,7 +60,6 @@ async function start(o: { lock?: boolean } = {}) {
   put(join(claudeDir, 'settings.json'), {})
   h.bridge.ctx.agentPlugins = new AgentPlugins(h.bridge.ctx, {
     claudeDir: async () => ({ dir: claudeDir, set: true }),
-    rooted: () => false,
     claudeBin: () => '/usr/bin/claude',
     run: async () => ({ ok: true, stdout: '', code: 0 }),
   })

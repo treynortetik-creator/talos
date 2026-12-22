@@ -74,3 +74,34 @@ export function unreadableOwner(db: Database.Database, r: { type: string; seq: n
     | undefined
   return k ? ({ client_msg_id: k.key.slice(3) } as unknown as StoredFrame) : undefined
 }
+
+/** The Store's `oldestUndeliveredOwner`: created-at (ms) of the oldest owner frame still waiting, or null. */
+export function oldestUndelivered(
+  db: Database.Database,
+  ownerSql: string,
+  now: number,
+  withTaken: boolean,
+  open: Open,
+  skip?: (type: string, body: StoredFrame) => boolean,
+): number | null {
+  const rows = db
+    .prepare(
+      `select o.created_at, o.type, o.frame_id, e.body from core_outbox o join core_events e on e.seq = o.seq
+       where (o.delivered = 0 or ?) and ${ownerSql} and o.expires_at > ? and o.quarantined_at is null
+       order by o.created_at`,
+    )
+    .all(withTaken ? 1 : 0, now) as Array<{
+    created_at: number
+    type: string
+    frame_id: string
+    body: Buffer
+  }>
+  for (const r of rows) {
+    // `skip` names a frame that is not really waiting. A row that no longer opens still counts (quarantined ones are not read).
+    try {
+      if (skip?.(r.type, open({ frame_id: r.frame_id, body: r.body }))) continue
+    } catch {}
+    return r.created_at
+  }
+  return null
+}

@@ -25,7 +25,6 @@ import { leadSettings } from '../../src/lead/settings.ts'
 import { mcpEntry } from '../../src/mcp-config.ts'
 import { onceTold } from '../../src/supervisor/launch-notes.ts'
 import { osSandboxForStart } from '../../src/supervisor/plan-wiring.ts'
-import { KIT_MARKETPLACE, MANAGED_SETTINGS, ROOTED_KIT } from '../../src/supervisor/rooted-kit.ts'
 import { autoContinueAtLimitOn } from '../../src/supervisor/worker-config.ts'
 import {
   installReleaseCommand,
@@ -1470,72 +1469,6 @@ describe('a start whose permission hook cannot run (refused and told, never a si
     )
     expect('refused' in w.plan && w.plan.refused.hookAbsent).toBe(true)
     expect(existsSync(join(w.talosHome, 'workers', '_hook'))).toBe(false)
-  })
-  describe('on a Talos distro (root keeps the kit): root’s file runs where it is, never a copy (Fable R2-3)', () => {
-    const saved = { ...ROOTED_KIT }
-    afterEach(() => Object.assign(ROOTED_KIT, saved))
-    /** A Talos distro whose "root" is this test's own uid: the marker, /etc/talos/kit-release, root's kit in the box. */
-    function rootedDistro() {
-      const box = tmp()
-      mkdirSync(join(box, 'talos-wsl'))
-      chmodSync(join(box, 'talos-wsl'), 0o755)
-      writeFileSync(join(box, 'talos-wsl', 'marker'), 'talos\n')
-      chmodSync(join(box, 'talos-wsl', 'marker'), 0o644)
-      mkdirSync(join(box, 'etc-talos'))
-      chmodSync(join(box, 'etc-talos'), 0o755)
-      const vendor = sealedRelease({ fresh: true }) // removed by cleanupReleases, never with the box
-      mkdirSync(join(vendor, '.claude-plugin'), { mode: 0o755 })
-      writeFileSync(join(vendor, '.claude-plugin', 'marketplace.json'), KIT_MARKETPLACE)
-      chmodSync(join(vendor, '.claude-plugin', 'marketplace.json'), 0o444)
-      const plugin = join(vendor, 'current', 'talos-kit')
-      const record = { v: 1, version: '9.9.9-test', content_sha256: releaseContentSha(plugin) }
-      writeFileSync(join(box, 'etc-talos', 'kit-release'), JSON.stringify(record))
-      chmodSync(join(box, 'etc-talos', 'kit-release'), 0o644)
-      mkdirSync(join(box, 'claude-code'))
-      chmodSync(join(box, 'claude-code'), 0o755)
-      writeFileSync(join(box, 'claude-code', 'managed-settings.json'), MANAGED_SETTINGS)
-      chmodSync(join(box, 'claude-code', 'managed-settings.json'), 0o644)
-      Object.assign(ROOTED_KIT, {
-        managed: join(box, 'claude-code', 'managed-settings.json'),
-        marker: join(box, 'talos-wsl', 'marker'),
-        etc: join(box, 'etc-talos'),
-        vendor,
-        root: process.getuid?.() ?? 0,
-      })
-      return { vendor }
-    }
-    onCaseExactTmp('the settings run root’s own file, by its real path, and no copy is made in the Talos home', () => {
-      const { vendor } = rootedDistro()
-      const w = world({ kitVendor: sealedRelease() }) // the home kit is named, and never used
-      expect('refused' in w.plan ? w.plan.refused : null).toBeNull()
-      const settings = JSON.parse('settingsJSON' in w.plan ? w.plan.settingsJSON : '{}')
-      const roots = join(realpathSync(vendor), 'releases', '9.9.9-test', 'talos-kit', 'hooks', 'permission-relay.py')
-      expect(settings.hooks.PermissionRequest[0].hooks[0].command).toContain(`f='${roots}';`)
-      expect(existsSync(join(workerHookDir(w.talosHome), 'permission-relay.py'))).toBe(false)
-    })
-    onCaseExactTmp('a guards file, whatever it holds: the start is refused, naming the file (Fable R3-1, R4-1)', () => {
-      rootedDistro()
-      // a hook, or only a mode (which also sets Main's ceiling, so the ceiling cannot hold it): present at all, refused
-      for (const body of [
-        { hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: '/bin/true' }] }] } },
-        { permissions: { defaultMode: 'bypassPermissions' } },
-      ]) {
-        const root = tmp()
-        const guards = join(root, 'home', '.talos', 'guards')
-        mkdirSync(guards, { recursive: true })
-        writeFileSync(join(guards, 'settings.json'), JSON.stringify(body))
-        const w = world({ root })
-        const why = 'refused' in w.plan ? w.plan.refused.detail : `started: ${JSON.stringify(w.plan).slice(0, 80)}`
-        expect(why).toContain(`the guards file ${join(guards, 'settings.json')} is there`)
-      }
-    })
-    onCaseExactTmp('a hook that is not root’s own file (a copy in the Talos home): the start is refused', () => {
-      rootedDistro()
-      // the test seam names a hook outside root's kit: it is copied into the Talos home as before, and that copy never runs
-      const w = world({ permissionHook: releaseSource() })
-      const why = 'refused' in w.plan ? w.plan.refused.detail : `started: ${JSON.stringify(w.plan).slice(0, 80)}`
-      expect(why).toContain("it must be root's own, under")
-    })
   })
   it('the release’s hook copies into the fenced Talos home on any temp folder (a Mac’s too)', () => {
     const talosHome = join(tmp(), '.talos')

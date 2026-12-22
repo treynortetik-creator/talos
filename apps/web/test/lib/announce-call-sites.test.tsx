@@ -14,6 +14,7 @@ import { resetAnnouncerForTests } from '../../src/lib/announce.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { LiveCard, makeCard, makeItem, renderWith, setup } from '../cards/helpers.tsx'
+import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 
 const said = (mode: 'polite' | 'assertive' = 'polite') =>
@@ -110,7 +111,7 @@ describe('Answering a card', () => {
       })
       const client = setup({ cards: [card] })
       renderWith(<LiveCard id={card.id} />, client)
-      await userEvent.click(await screen.findByRole('button', { name: /for the rest of this session/ }))
+      await userEvent.click(armed(await screen.findByRole('button', { name: /for the rest of this session/ })))
       await waitFor(() => expect(said()).toEqual(['Answered: Allow `touch probe-*` for the rest of this session']))
     } finally {
       restoreIO()
@@ -120,7 +121,7 @@ describe('Answering a card', () => {
     const card = makeCard({ primary_label: 'Send it', kill_label: 'Drop it' })
     const client = setup({ cards: [card] })
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Drop it' }))
+    await userEvent.click(armed(await screen.findByRole('button', { name: 'Drop it' })))
     await waitFor(() => expect(said()).toEqual(['Answered: Drop it']))
   })
   it('says Revision sent after a revise', async () => {
@@ -130,7 +131,7 @@ describe('Answering a card', () => {
     await userEvent.click(await screen.findByRole('button', { name: /^More actions for/ }))
     await userEvent.click(screen.getByRole('menuitem', { name: /Tell Talos what to change/ }))
     await userEvent.type(screen.getByRole('textbox', { name: /What should Talos change/ }), 'shorter please')
-    await userEvent.click(screen.getByRole('button', { name: 'Send note' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send note' })))
     await waitFor(() => expect(said()).toEqual(['Revision sent']))
   })
   it('says nothing when the answer fails: the card keeps its own alert', async () => {
@@ -139,7 +140,7 @@ describe('Answering a card', () => {
     const client = setup({ cards: [card] })
     vi.spyOn(client, 'resolveCard').mockRejectedValue(new Error('no'))
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Send it' }))
+    await userEvent.click(armed(await screen.findByRole('button', { name: 'Send it' })))
     await screen.findByRole('alert')
     await settle()
     expect(said()).toEqual([])

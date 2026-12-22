@@ -1,6 +1,7 @@
+import { MEMORY_ROOTS_WORDING } from '@talos-app/protocol'
 import { act, fireEvent, screen } from '@testing-library/react'
 import { expect, it, vi } from 'vitest'
-import { MemoryFoldersSection } from '../../src/features/settings/MemoryFoldersSection.tsx'
+import { MEMORY_FOLDERS_TEXT, MemoryFoldersSection } from '../../src/features/settings/MemoryFoldersSection.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
 import { renderWith, setup } from '../cards/helpers.tsx'
 
@@ -96,7 +97,7 @@ it('does not say Notes is off when clearing the picker leaves a nested root enab
   fireEvent.click(await screen.findByRole('checkbox', { name: /^notes/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText(/^Saved\./)).toBeTruthy()
-  expect(screen.queryByText(/Notes is off/)).toBeNull()
+  expect(screen.queryByText(/can't look up notes/)).toBeNull()
 })
 
 it('keeps an unsaved folder choice when the Mac reconnects with the same listing', async () => {
@@ -124,4 +125,22 @@ it('a folder listed twice by the Mac leaves Save disabled until a tick changes',
   renderWith(<MemoryFoldersSection readOnly={false} />, client)
   await screen.findByRole('checkbox', { name: /^f00/ })
   expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true)
+})
+
+it('does not point the owner at a Notes view: Memory is Nyx now and the app has no Notes screen', async () => {
+  const client = setup()
+  const folders = [{ name: 'notes', notes: 1 }]
+  vi.spyOn(client.memoryFolders!, 'list').mockResolvedValue({ chosen: [], folders, enabled: false } as never)
+  vi.spyOn(client.memoryFolders!, 'set').mockResolvedValue({ chosen: ['notes'], folders, enabled: true } as never)
+  renderWith(<MemoryFoldersSection readOnly={false} />, client)
+  fireEvent.click(await screen.findByRole('checkbox', { name: /^notes/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  const saved = await screen.findByText(/^Saved\./)
+  expect(saved.textContent).not.toMatch(/Notes (show|is)/)
+  expect(MEMORY_FOLDERS_TEXT.intro).not.toMatch(/as notes/)
+  expect(MEMORY_ROOTS_WORDING.off).not.toMatch(/Notes/)
+  expect(MEMORY_FOLDERS_TEXT.intro).toMatch(/thread sessions may look up notes/)
+  expect(saved.textContent).toMatch(/Thread sessions can now look up notes/)
+  expect(MEMORY_ROOTS_WORDING.off).toMatch(/thread sessions can't look up notes/)
+  expect(MEMORY_ROOTS_WORDING.nestedKept).not.toMatch(/Notes/)
 })

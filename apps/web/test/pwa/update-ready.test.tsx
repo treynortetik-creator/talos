@@ -347,6 +347,16 @@ describe('a hand-over while a send is in flight', () => {
     }
   })
 
+  it('not while the iPhone app is still getting a picked photo: the reload would lose it', () => {
+    fakeWorker(false)
+    const reload = vi.fn()
+    act(() => useComposerStore.getState().addPick('general', { key: 'p1', what: 'photo' }))
+    show(reload)
+    act(() => noteServerVersion('b81c0de', 'a446f3e'))
+    expect(reload).not.toHaveBeenCalled()
+    act(() => useComposerStore.getState().endPick('general', 'p1'))
+  })
+
   it('a hand-over that waited for the composer is not retried on the next hold being released, minutes later', () => {
     const w = fakeWorker(true)
     const reload = vi.fn()

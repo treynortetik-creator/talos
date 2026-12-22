@@ -27,7 +27,9 @@ public enum CompanionBubble: Equatable, Sendable {
     case .sendFailed: return "A message didn't send"
     case .sessionStopped(let a): return "\(CompanionPhrase.label(a))'s Mac session stopped"
     case .needsYou(let a): return "\(CompanionPhrase.label(a)) needs you"
-    case .overnight(let n): return "Overnight: \(max(0, min(n, 99_999))) items"
+    case .overnight(let n):
+      let c = max(0, min(n, 99_999))
+      return "Overnight: \(c) \(c == 1 ? "item" : "items")"
     }
   }
 }

@@ -29,9 +29,10 @@ type Live = {
 /**
  * Restart pacing for a hosted bridge that dies (#733): the wait doubles from `baseMs` to `maxMs` with each death or failed
  * relaunch in a row, the count clears once a bridge has stayed up `stableMs`, and after `giveUpAfter` in a row the supervisor
- * stops retrying by itself (the next Main turn's attach still tries once).
+ * tries only every `slowMs`, for as long as it takes: without the bridge no message from the phone can reach Main, so nobody else
+ * would bring it back while the owner is away (#2409).
  */
-export const BRIDGE_RESTART = { baseMs: 1000, maxMs: 60_000, stableMs: 60_000, giveUpAfter: 8 }
+export const BRIDGE_RESTART = { baseMs: 1000, maxMs: 60_000, stableMs: 60_000, giveUpAfter: 8, slowMs: 15 * 60_000 }
 
 class Cancelled extends Error {
   constructor() {
@@ -52,7 +53,7 @@ export class MainBridge {
   private queue: Promise<void> = Promise.resolve()
   private streak = 0
   private waited = 0
-  private readonly pace: { baseMs: number; maxMs: number; stableMs: number; giveUpAfter: number }
+  private readonly pace: typeof BRIDGE_RESTART
   private readonly lockStartOf?: (pid: number) => string | null
   private readonly makeTransport: (p: Params) => StdioClientTransport
 
@@ -90,6 +91,22 @@ export class MainBridge {
     const live = this.live
     this.live = undefined
     await live?.client.close()
+  }
+
+  /**
+   * close() for the owner's Restart, where a start of Main follows: what a relaunch needs is kept, so that a start that fails is
+   * still retried on its own (#2409) and the tap never leaves less than there was before it.
+   */
+  async closeForRestart() {
+    const last = this.last
+    const closed = this.close() // clears `last` before its first wait
+    this.last = last
+    await closed
+  }
+
+  /** After closeForRestart(): the start is over. When it brought no bridge (it failed or waits before attach()), the old one is retried. */
+  retryIfDown() {
+    if (!this.live) this.scheduleRestart('owner_restart')
   }
 
   /** One launch or relaunch at a time: a second caller waits for the first and then looks at what is true. */
@@ -143,11 +160,10 @@ export class MainBridge {
 
   private scheduleRestart(why: string) {
     if (!this.last || this.restartTimer) return
-    if (this.streak >= this.pace.giveUpAfter) {
-      this.audit('main_bridge_restart_gave_up', { why, attempts: String(this.streak) })
-      return
-    }
-    const delay = Math.min(this.pace.baseMs * 2 ** this.streak, this.pace.maxMs)
+    const slow = this.streak >= this.pace.giveUpAfter
+    if (this.streak === this.pace.giveUpAfter)
+      this.audit('main_bridge_restart_slowed', { why, attempts: String(this.streak) })
+    const delay = slow ? this.pace.slowMs : Math.min(this.pace.baseMs * 2 ** this.streak, this.pace.maxMs)
     this.streak++
     this.waited = delay
     const gen = this.gen
@@ -208,11 +224,18 @@ export class MainBridge {
       const waited = this.waited
       // the old bridge goes, and so does a timer that would relaunch it; Main's session ends below with the new one
       const gen = this.gen + 1
+      const before = this.last
       await this.close()
       try {
         await this.launchBridge(params, launch, build ?? '', home, gen)
       } catch (error) {
         await this.close()
+        // Main cannot start without its bridge, and only the bridge can bring the phone message that would try again. So the
+        // one that ran before, if any, is retried on its own (#2409). Not after a close(): that one was asked for.
+        if (!(error instanceof Cancelled)) {
+          this.last = before
+          this.scheduleRestart('start_failed')
+        }
         throw error
       }
       this.streak = relaunching ? this.streak : 0

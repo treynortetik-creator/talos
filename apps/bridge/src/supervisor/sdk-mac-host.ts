@@ -180,7 +180,7 @@ export function startMacSdkHost(d: SupervisorSdkPieces) {
       }
     },
     plan: gate.plan((o) => d.port().launch.plan(o)),
-    post: (thread, text) => d.port().post?.(thread, text) ?? Promise.resolve('unknown'),
+    post: (thread, text, quiet) => d.port().post?.(thread, text, quiet) ?? Promise.resolve('unknown'),
     audit: d.audit,
     ...(d.now ? { now: d.now } : {}),
   })

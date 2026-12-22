@@ -705,6 +705,18 @@ describe('the key guard: an allowlist, by what the sender means to press (key-gu
     expect(takeUnknownShapes()).toEqual([{ event: 'status_part_unknown', shape: 'aaaaa aaa NN' }])
     expect(takeUnknownShapes()).toEqual([])
   })
+  it('issue 2429, the real pane: the update notice in its new words takes keys, whole and cut at the edge', () => {
+    const file = join(import.meta.dir, '../../../desktop/Tests/Fixtures/real-2429-restart-to-apply/bottom.ansi.txt')
+    const ansi = parseCapture(readFileSync(file, 'utf8'))
+    expect(
+      ansi.some((r) => r.includes('/restart to apply')),
+      'control: the notice is on the pane',
+    ).toBe(true)
+    for (const words of ['/restart to apply', '/restart to a…']) {
+      const screen = ansi.map((r) => r.replace('/restart to apply', words))
+      expect(keyRefusal(screen, { type: 'box', holds: 'empty' }), words).toBeNull()
+    }
+  })
   it('the key guard types only into a box drawn from column 0: an indented frame is no box (Fable R2-4 on the pair)', () => {
     const at0 = ['⏺ Done.', ...box, '  ⏸ manual mode on · ? for shortcuts']
     expect(keysAllowed(at0, { type: 'box', holds: 'empty' })).toBe(true)

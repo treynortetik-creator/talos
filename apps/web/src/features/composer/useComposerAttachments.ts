@@ -14,7 +14,7 @@ import {
   useState,
 } from 'react'
 import type { TalosClient } from '../../lib/client.ts'
-import { coarsePointer, hasKeyboardPlugin, isIosWeb, type NativePickedFile, nativePicker } from '../../lib/native.ts'
+import { coarsePointer, hasKeyboardPlugin, isIosWeb, nativePicker } from '../../lib/native.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import {
   type Chip,
@@ -28,6 +28,7 @@ import {
 } from './composerStore.ts'
 import { dropKept, keepWords } from './fileWords.ts'
 import { COULDNT_SAVE_WORDS, isFileLimitWords, notAddedWords } from './uploadError.ts'
+import { useNativePick } from './useNativePick.ts'
 
 /** The first text file is message.txt, the next message-2.txt, and so on: the lowest name no chip has. */
 function nextTextName(taken: string[]): string {
@@ -67,7 +68,8 @@ export function useComposerAttachments(o: {
     // Only what fits is uploaded; the rest is said, in numbers, before anything goes up.
     const room = Math.max(0, MAX_MESSAGE_ATTACHMENTS - chipsNow().length)
     const leftOut = Math.max(0, list.length - room)
-    if (leftOut > 0) setError(notAddedWords(leftOut))
+    // Told in this thread's box: a pick the phone was slow to answer can land while another thread is open.
+    if (leftOut > 0) useComposerStore.getState().setNotice(threadId, notAddedWords(leftOut))
     let left = leftOut
     for (const file of list.slice(0, room)) {
       if (composerResets() !== resetsAtStart) return // a sign-out wiped the composer: the rest are not attached
@@ -192,30 +194,11 @@ export function useComposerAttachments(o: {
     e.target.value = ''
     pickerDone()
   }
-  const fromNative = (f: NativePickedFile) => {
-    const bin = atob(f.base64)
-    const bytes = new Uint8Array(bin.length)
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i)
-    return new File([bytes], f.name, { type: f.mime })
-  }
-  const chooseNative = async (which: keyof typeof pickers) => {
-    const plugin = nativePicker()
-    if (!plugin) return
-    try {
-      const run = which === 'photos' ? plugin.pickPhotos : which === 'camera' ? plugin.takePhoto : plugin.pickFiles
-      const { files } = await run.call(plugin)
-      if (files.length > 0) void attach(files.map(fromNative))
-    } catch (e) {
-      const msg = (e as { message?: string } | null)?.message
-      setError(msg ? `Couldn't attach: ${msg}` : "Couldn't attach that")
-    } finally {
-      pickerDone()
-    }
-  }
+  const native = useNativePick({ threadId, attach: (files) => void attach(files), pickerDone })
   const choosePicker = (which: keyof typeof pickers) => {
     choseOnce.current = menuOpen
     // The picker opens FIRST, inside the tap: closing the menu first can cost iOS the gesture, and the first tap did nothing.
-    if (nativePicker()) void chooseNative(which)
+    if (nativePicker()) void native.choose(which)
     else pickers[which].current?.click()
     setMenuOpen(false)
   }
@@ -238,6 +221,7 @@ export function useComposerAttachments(o: {
     onPaste,
     onPick,
     choosePicker,
+    stopWaiting: native.stopWaiting,
     pickerRef,
   }
 }

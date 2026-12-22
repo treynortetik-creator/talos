@@ -1,6 +1,6 @@
 // An adopted Main's environment, from /proc/<pid>/environ: what its process really has.
 import { describe, expect, it } from 'bun:test'
-import { buildMainEnv, MAIN_LOGIN_ENV, processEnviron } from '../../src/supervisor/launch-env.ts'
+import { buildMainEnv, dropTokenEnv, MAIN_LOGIN_ENV, processEnviron } from '../../src/supervisor/launch-env.ts'
 
 describe('a process’s own environment', () => {
   it('reads /proc/<pid>/environ: NUL-separated name=value, a value that holds = kept whole', () => {
@@ -71,5 +71,13 @@ describe('Main’s environment: a fixed list from the login shell (Pantheon, Fab
     for (const k of MAIN_LOGIN_ENV)
       expect(/^(ANTHROPIC|CLAUDE|LD_|DYLD_|NODE_|PYTHON|BASH_ENV|ENV$)/.test(k), k).toBe(false)
     expect(MAIN_LOGIN_ENV.size).toBeLessThanOrEqual(16)
+  })
+})
+
+describe('the token variables (dropTokenEnv)', () => {
+  it('both are taken out of a copy, whatever a profile set; the rest is untouched', () => {
+    const env = { PATH: '/usr/bin', CLAUDE_CODE_OAUTH_TOKEN: 'from-a-profile', TALOS_APP_OAUTH_TOKEN_FILE: '/x' }
+    expect(dropTokenEnv(env)).toEqual({ PATH: '/usr/bin' })
+    expect(env.CLAUDE_CODE_OAUTH_TOKEN).toBe('from-a-profile')
   })
 })

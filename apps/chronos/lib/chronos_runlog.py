@@ -591,7 +591,7 @@ def claim_run(cfg, jid, req, at=None):
     ds = req.get("ds")
     d = _check_ds(ds, C.is_times(job)) if ds is not None else None
     if ds is None:
-        ds = C.run_now_key(job, at)      # Run now: the job's own date rule (a one-shot keeps its `once` date; a job with `times` gets an ad-hoc key, never a slot)
+        ds = C.run_now_key(job, at, cfg)      # Run now: the job's own date rule (a one-shot keeps its `once` date; a job with `times` gets an ad-hoc key, never a slot)
         d = datetime.date.fromisoformat(ds[:10])
     if C.is_held(cfg, job):
         return {"ok": False, "reason": "held"}
@@ -882,7 +882,7 @@ def start_headless(cfg, jid, again=False, at=None):
         return _refuse("schedule_invalid", str(e))
     if os.path.exists(cfg["blocked_file"]) and not C.is_command(job):
         return _refuse("headless_blocked", "background runs are off until the launch problem is fixed")
-    ds = C.run_now_key(job, at)
+    ds = C.run_now_key(job, at, cfg)
     if os.path.exists(C.ran_path(cfg, jid, ds)) and not again:
         return _refuse("schedule_invalid", "this job already ran for %s; start it again with again=true" % ds)
     os.makedirs(cfg["state_dir"], exist_ok=True)

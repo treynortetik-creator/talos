@@ -1,6 +1,7 @@
 // Media: encrypted at rest on the volume, MIME sniffed from magic bytes, served with the sandbox headers (spec 5.4).
 import {
   closeSync,
+  existsSync,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -8,6 +9,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -20,7 +23,7 @@ import {
   storedMime,
   TEXT_FILE_TYPES,
 } from '@talos-app/protocol'
-import type { Clock, CryptoService, MediaStore } from '../services.ts'
+import type { Clock, CryptoService, Logger, MediaStore } from '../services.ts'
 import { liveMediaBlobs, mediaBlobName } from './media-blobs.ts'
 import { bridgeMime, kindForMime, opensWithPageTag, sniffMime } from './sniff.ts'
 import type { MediaRow, Store } from './store.ts'
@@ -37,6 +40,9 @@ export type SaveArgs = {
   /** The CSP the owner approved for an MCP app page (AP2). Only the bridge's PUT sets it; a re-upload without it clears it. */
   appCsp?: AppCspT | undefined
 }
+
+/** How long a parked blob stays in `media-orphans/` before it is deleted (putting a database back can name it again). */
+const ORPHAN_KEEP_MS = 14 * 86_400_000
 
 /** What a media blob file is called on disk: `<id>.bin` (legacy), `<id>.<sha256>.bin` (current), either with `.tmp` while staged. */
 const BLOB_FILE = /^md_[0-9A-HJKMNP-TV-Z]{26}(\.[0-9a-f]{64})?\.bin(\.tmp)?$/
@@ -64,13 +70,16 @@ function writeDurable(path: string, data: Uint8Array): void {
 
 export class FileMediaStore implements MediaStore {
   private dir: string
+  private orphanDir: string
   constructor(
     dataDir: string,
     private store: Store,
     private crypto: CryptoService,
     private clock: Clock,
+    private log?: Logger,
   ) {
     this.dir = join(dataDir, 'media')
+    this.orphanDir = join(dataDir, 'media-orphans') // beside media/, not in it, so media/ holds only live blobs and staging
     mkdirSync(this.dir, { recursive: true })
     this.sweepOrphans()
   }
@@ -81,16 +90,84 @@ export class FileMediaStore implements MediaStore {
   }
 
   /**
-   * Startup: drops staged `.tmp` files and blobs no live row names (a crash between the blob write and the row commit, or
-   * between the row commit and the old blob's removal). A legacy `<id>.bin` a row still uses is kept. Anything that is not
-   * shaped like one of our blob files is left alone.
+   * Startup: drops staged `.tmp` files, and parks blobs no live row names (a crash between the blob write and the row commit,
+   * between the row commit and the old blob's removal, or a database restored to an older snapshot whose rows name blobs
+   * `save()` already replaced) in `media-orphans/`; `settleParked` decides what happens to them there. A legacy `<id>.bin` a
+   * row still uses is kept. Anything that is not shaped like one of our blob files is left alone. One file that cannot be
+   * moved or removed (EACCES, EBUSY) is only disk space: it is logged and the relay still starts.
    */
   private sweepOrphans(): void {
     const live = liveMediaBlobs(this.store.db)
     for (const f of readdirSync(this.dir)) {
       if (!BLOB_FILE.test(f)) continue
-      if (f.endsWith('.tmp') || !live.has(f)) rmSync(join(this.dir, f), { force: true })
+      try {
+        if (f.endsWith('.tmp')) rmSync(join(this.dir, f), { force: true })
+        else if (!live.has(f)) this.park(f)
+      } catch (e) {
+        this.warn('media sweep: an orphaned blob could not be moved or removed', e)
+      }
     }
+    this.settleParked(live)
+  }
+
+  /**
+   * The 14 days run from the parking, not from when the blob was written, so the file is stamped BEFORE it moves: a failed
+   * stamp, or a crash between the two calls, leaves it in media/, and nothing is ever parked with an old time on it.
+   */
+  private park(f: string): void {
+    const from = join(this.dir, f)
+    mkdirSync(this.orphanDir, { recursive: true })
+    const now = new Date(this.clock.now())
+    utimesSync(from, now, now)
+    renameSync(from, join(this.orphanDir, f))
+  }
+
+  /**
+   * The one place a parked blob is moved back or deleted. If a live row names it and media/ has no copy, it is the row's only
+   * copy (the live database was put back after a restore): it moves back, and if that fails it stays, whatever its age.
+   * Any other (no row names it, or the Mac sent the same bytes again) is deleted once it has been parked for 14 days.
+   */
+  private settleParked(live: Set<string>): void {
+    const cutoff = this.clock.now() - ORPHAN_KEEP_MS
+    for (const f of this.parked()) {
+      const from = join(this.orphanDir, f)
+      const home = join(this.dir, f)
+      try {
+        if (live.has(f) && !existsSync(home)) renameSync(from, home)
+        else if (statSync(from).mtimeMs < cutoff) rmSync(from, { force: true })
+      } catch (e) {
+        this.warn('media sweep: a parked blob could not be moved back or removed', e)
+      }
+    }
+  }
+
+  private parked(): string[] {
+    try {
+      return readdirSync(this.orphanDir).filter((f) => BLOB_FILE.test(f))
+    } catch (e) {
+      if ((e as { code?: string }).code !== 'ENOENT') this.warn('media sweep: the parked blobs could not be listed', e)
+      return [] // ENOENT: none parked yet
+    }
+  }
+
+  /** Runs with the hourly retention sweep, so a relay that is never restarted settles its parked blobs too. */
+  sweepParked(): void {
+    this.settleParked(liveMediaBlobs(this.store.db))
+  }
+
+  /** Total size of the parked blobs, for the storage-full warning. */
+  orphanBytes(): number {
+    let total = 0
+    for (const f of this.parked()) {
+      try {
+        total += statSync(join(this.orphanDir, f)).size
+      } catch {} // gone, or unreadable: not counted
+    }
+    return total
+  }
+
+  private warn(msg: string, e: unknown): void {
+    this.log?.warn({ code: (e as { code?: string }).code }, msg)
   }
 
   /**

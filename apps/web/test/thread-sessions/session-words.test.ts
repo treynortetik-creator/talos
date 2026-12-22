@@ -121,6 +121,12 @@ describe('sessionWords', () => {
     expect(w.openCard).toBeUndefined()
   })
 
+  it('a screen Talos cannot type into says Restart, and where, whatever step the bridge sent (#2429)', () => {
+    const w = words({ needs_you: { kind: 'something Talos does not type into', since: ago(40), step: 'look at it' } })
+    expect(w.step).toContain('Restarting it usually fixes this and keeps the conversation.')
+    expect(w.step).toContain('under "Its own agent"')
+  })
+
   it('the step for the Mac goes with the words; the long line says since when', () => {
     const w = words({ needs_you: { kind: 'computer-use permissions', since: ago(12), step: 'press Esc in its pane' } })
     expect(w.step).toBe('press Esc in its pane')

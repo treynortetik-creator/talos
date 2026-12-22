@@ -1,5 +1,6 @@
 // Ties the UI-test fixture (ui-test/composer-fixture.html) to what the real app uses, so the fixture cannot stay green while the
 // app drifts, and pins ui-test.sh's recovery of capacitor.config.json after a killed run.
+// gate-reads: apps/web/src/lib/native.ts apps/web/src/features/composer/ComposerToolbar.tsx apps/web/src/features/composer/useNativePick.ts apps/mobile/ui-test/composer-fixture.html apps/mobile/ios/App/App/Plugins/TalosPicker.swift apps/mobile/scripts/ui-test.sh
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -11,7 +12,7 @@ const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.met
 const fixture = read('../ui-test/composer-fixture.html')
 const nativeTs = read('../../web/src/lib/native.ts')
 const toolbar = read('../../web/src/features/composer/ComposerToolbar.tsx')
-const attachments = read('../../web/src/features/composer/useComposerAttachments.ts')
+const nativePick = read('../../web/src/features/composer/useNativePick.ts')
 const pickerSwift = read('../ios/App/App/Plugins/TalosPicker.swift')
 
 describe('the UI-test fixture matches the real composer and shell', () => {
@@ -25,8 +26,8 @@ describe('the UI-test fixture matches the real composer and shell', () => {
       expect(pickerSwift, `TalosPicker.swift lacks ${m}`).toContain(`CAPPluginMethod(name: "${m}"`)
       expect(fixture, `fixture does not call ${m}`).toContain(`plugin.${m}`)
     }
-    // The page's own mapping of menu choice to method, as chooseNative has it.
-    expect(attachments).toContain(
+    // The page's own mapping of menu choice to method, as useNativePick has it.
+    expect(nativePick).toContain(
       "which === 'photos' ? plugin.pickPhotos : which === 'camera' ? plugin.takePhoto : plugin.pickFiles",
     )
     expect(fixture).toContain(

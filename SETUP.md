@@ -77,9 +77,7 @@ route: ask IT for them. The full walk-through, with who does what and the questi
 [`docs/MAC-SECOND-USER-RUN-SHEET.md`](docs/MAC-SECOND-USER-RUN-SHEET.md).
 
 An iPhone needs iOS 18.4 or newer for notifications from the Home Screen app. An Android phone or a desktop browser works too.
-Linux works for the terminal-only agent (`./install.sh --no-app`); the Mac app and the scheduler need macOS.
-On Linux and WSL, tmux is needed only for CLI Main, CLI threads and the agent's screen: `talos-app supervise` runs Main on the SDK without it, says once that those three are off, and still refuses to start a CLI Main without tmux. It looks for tmux only when it starts, so after installing tmux restart it: on Linux `systemctl --user restart talos-supervisor`, on Windows the tray's Restart Talos.
-On Linux, Claude Code can be installed once Talos is built: `talos-app claude install` runs the official installer as you, with no terminal output to read, then checks the result (`talos-app ready --json`, `claude.install`, shows how it went). Your agent may run it for you; it asks you first.
+The agent and the Mac app run on macOS only; the phone side can be any of these.
 
 **CHECKPOINT 1:** every row's check command prints a version. `claude` has been run once and is signed in ([YOU], in a browser).
 
@@ -114,7 +112,7 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
 
 `--yes` is required when no terminal is attached (an agent running it). Variants:
 
-- Terminal only, no Mac app: `./install.sh --yes --no-app`. This is the only mode on Linux.
+- Terminal only, no Mac app: `./install.sh --yes --no-app`.
 - **`--no-relay-wait`**: on a Mac already paired with a relay, the app install first waits (up to 10 minutes) for the relay
   to serve the same build or a newer one, and stops if it doesn't. This flag installs without waiting.
 - **Coming from version 1.x?** The old default folder was `~/my-agent`. With no `--agent-dir`, if `~/my-agent` exists and
@@ -143,7 +141,7 @@ tuned, never deletes anything in an agent folder, and a second run only does wha
   model (about 571 MB) comes with the search by default too, except on a computer with under 3 GiB of memory; `--no-reranker`
   skips it. An agent
   that already exists is not changed. See [`kit/README.md`](kit/README.md), "Optional extras".
-- The scheduler (Chronos) comes with Talos: on a Mac and on Linux the installer sets it up from `apps/chronos` in this clone,
+- The scheduler (Chronos) comes with Talos: the installer sets it up from `apps/chronos` in this clone,
   with its Claude jobs off until you enable them (step 9.1). `--with-chronos` still parses and does nothing.
 - **If you already have the relay address** (a re-install, or step 4 is done), add `--relay-url https://relay.example.com` to
   the command to run the bridge step now. Otherwise leave it out: step 5 does it, and the installer prints the exact command.
@@ -275,9 +273,7 @@ Each is independent and off until you switch it on. Do them in any order.
 ### 9.1 Scheduled jobs (Chronos)
 
 Needs the agent from step 3. Chronos lives in this repository (`apps/chronos`), and step 3's install already set it
-up, on a Mac and on Linux: nothing is fetched, and there is no flag. On Linux the background timer is a systemd user timer; on
-a box with no user systemd (WSL with systemd off, a container) Chronos still installs, and the installer says what the timer
-needs (on WSL: `systemd=true` under `[boot]` in `/etc/wsl.conf`, then `wsl --shutdown`). Jobs that run in a Talos thread work either way. An agent made before Chronos came with Talos gets it the next time you run
+up: nothing is fetched, and there is no flag. An agent made before Chronos came with Talos gets it the next time you run
 `./install.sh`. A Chronos you set up yourself (a config in `~/.config/chronos` that Talos did not make) or run from a folder of your
 own is never taken over: the installer leaves it alone, adds no jobs or hook to it, and tells you that `./install.sh --reinstall-chronos`
 moves it to this clone's copy (its config and jobs are kept). To have job reports arrive in the app, and to choose your jobs:

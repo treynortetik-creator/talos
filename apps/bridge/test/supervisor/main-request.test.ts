@@ -161,6 +161,91 @@ async function cameBack(x: ReturnType<typeof setup>) {
   await x.tick()
 }
 
+describe('the supervisor ticks every second while a restart is still closing the bridge or starting Main', () => {
+  /** An owner's restart held open where the test says; `overlap` is the 1 s timer, which does not wait for the tick before it. */
+  async function held() {
+    const close = Promise.withResolvers<void>()
+    const start = Promise.withResolvers<void>()
+    const x = setup()
+    x.deps.bridgeBroken = () => true
+    x.deps.closeBridge = () => close.promise
+    x.deps.reviveBridge = async () => {
+      x.calls.push('revive')
+    }
+    x.deps.start = async () => {
+      x.calls.push('start')
+      await start.promise
+    }
+    await signedOwnerAt(x, ID(1))
+    await x.tick()
+    expect(x.calls).toEqual(['stop'])
+    const ticks: Array<Promise<void>> = []
+    const overlap = async (n: number) => {
+      for (let i = 0; i < n; i++) ticks.push(x.tick())
+      await new Promise((r) => setTimeout(r, 5))
+    }
+    return { x, close, start, overlap, settle: () => Promise.all(ticks) }
+  }
+
+  it('a slow close and a slow start are not "could not be started": the restart ends as came_back, with no line', async () => {
+    const { x, close, start, overlap, settle } = await held()
+    await overlap(4) // the close takes four ticks: Main is down on purpose
+    close.resolve()
+    await overlap(3) // and so does the start
+    expect(x.calls).toEqual(['stop', 'start']) // once, however many ticks came by
+    x.status = { ...x.status, phase: 'running', panePid: 2 }
+    start.resolve()
+    await settle()
+    await x.tick()
+    expect(x.posts).toEqual([])
+    expect(x.events('restart_stalled')).toEqual([])
+    expect(x.file().last).toMatchObject({ control_id: ID(1), outcome: 'came_back' })
+  })
+
+  it('the owner’s Stop while the bridge closes wins: Main is not started, and the closed bridge is still brought back', async () => {
+    const { x, close, overlap, settle } = await held()
+    await overlap(2)
+    x.ownerStopped = true
+    await overlap(1)
+    close.resolve()
+    await settle()
+    await x.tick()
+    expect(x.calls).toEqual(['stop', 'revive'])
+    expect(x.posts).toEqual([])
+  })
+
+  it('the owner’s Stop during the start is not told as a restart that failed', async () => {
+    const { x, close, start, overlap, settle } = await held()
+    close.resolve()
+    await overlap(2)
+    x.ownerStopped = true
+    start.resolve() // Main is down: the owner stopped it
+    await settle()
+    await x.tick()
+    await x.tick()
+    expect(x.calls).toEqual(['stop', 'start', 'revive'])
+    expect(x.posts).toEqual([])
+    expect(x.events('restart_stalled')).toEqual([])
+  })
+
+  for (const how of ['returns with Main still down', 'throws'] as const)
+    it(`a start that ${how} is still told, once, after it ended`, async () => {
+      const { x, close, start, overlap, settle } = await held()
+      await overlap(2)
+      close.resolve()
+      await overlap(2)
+      expect(x.posts).toEqual([])
+      if (how === 'throws') start.reject(new Error('no launch'))
+      else start.resolve()
+      await settle().catch(() => {}) // the supervisor's loop logs a tick that throws
+      await x.tick()
+      await x.tick()
+      expect(x.posts).toHaveLength(1)
+      expect(x.posts[0]).toContain('could not be started')
+      expect(x.file().last).toMatchObject({ control_id: ID(1), outcome: 'stalled' })
+    })
+})
+
 describe('the request file (main-request.ts)', () => {
   it('taken once: renamed aside, read, and deleted before anything is decided; nothing left behind', () => {
     const x = setup()

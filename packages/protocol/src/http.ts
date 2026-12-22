@@ -14,6 +14,7 @@ import {
   ThreadUpsertFrame,
 } from './frames.ts'
 import { HealthStatus } from './health.ts'
+import { HelperRestartReq, HelperRestartRes } from './helper-restart.ts'
 import { orgPageRouteDefs } from './http-org-pages.ts'
 import { peerLinkRouteDefs } from './http-peer-link.ts'
 import { ConnId, DeviceId, HttpsUrl, IntegrationId, IsoTs, MediaId, ThreadId } from './ids.ts'
@@ -600,6 +601,16 @@ export const routes = {
         ]),
       ),
     res: z.object({ ack: z.object({ ref: z.string(), seq: z.number().int().optional() }) }),
+  },
+  bridgeRestart: {
+    id: 'bridgeRestart',
+    method: 'POST',
+    path: '/bridge/restart',
+    auth: 'bridge-sig',
+    owner: 'WP1',
+    req: HelperRestartReq,
+    res: HelperRestartRes,
+    note: "the Mac's helper, while the agent is disconnected: fetches the owner's held restart tap, or says what came of it",
   },
   bridgeMediaPut: {
     id: 'bridgeMediaPut',

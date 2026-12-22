@@ -66,10 +66,18 @@ export function isWebAddress(text: string): boolean {
   }
 }
 
-export const McpAddedOauth = z.strictObject({
-  client_id: z.string().min(1).max(500),
-  client_secret: z.string().max(MCP_ADDED_FIELD_MAX).optional(),
-})
+/** The port of the sign-in's local redirect address (`claude mcp add --callback-port`). */
+export const McpAddedCallbackPort = z.number().int().min(1).max(65535)
+
+/** A registered client, a fixed redirect port, or both: a port alone is a server that registers its client itself. */
+export const McpAddedOauth = z
+  .strictObject({
+    client_id: z.string().min(1).max(500).optional(),
+    client_secret: z.string().max(MCP_ADDED_FIELD_MAX).optional(),
+    callback_port: McpAddedCallbackPort.optional(),
+  })
+  .refine((o) => o.client_id !== undefined || o.callback_port !== undefined, 'a client id or a callback port')
+  .refine((o) => o.client_secret === undefined || o.client_id !== undefined, 'a client secret needs its client id')
 
 export const McpAddedStdio = z.strictObject({
   name: McpAddedName,

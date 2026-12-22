@@ -26,7 +26,8 @@ const machineFacts = (home: string): RelayLineFacts => ({
 /**
  * A supervisor that hosts Main's bridge on the SDK relaunches that bridge once it sees the relay (local-only.ts watchForRelay).
  * That happens only while Main is up and the hosted bridge is running without a relay: with SDK Main stopped the supervisor
- * hosts nothing, and after `main_bridge_restart_gave_up` the bridge process is gone (its status file reads dead). Both need a start.
+ * hosts nothing, and after `main_bridge_restart_slowed` the bridge process is gone (its status file reads dead)
+ * until the next slow try, up to 15 minutes on. A start is the quick way out of both.
  */
 export function relayPickupLine(
   home: string,

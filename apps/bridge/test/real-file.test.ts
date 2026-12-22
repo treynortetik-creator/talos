@@ -439,13 +439,8 @@ const FOLDER_ONLY: Record<string, string[]> = {
     "import { lstatSync, readFileSync, realpathSync } from 'node:fs'",
     "return realpathSync(p).replace(/(.)\\/+$/, '$1')",
   ],
-  // root's releases FOLDER (rooted-kit.ts rootedHookDir): the prefix a rooted session's hook script must be under
-  'supervisor/rooted-kit.ts': [
-    "import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync } from 'node:fs'",
-    'return realpathSync(releases)',
-  ],
   'supervisor/worker-spec.ts': [
-    "import { lstatSync, realpathSync } from 'node:fs'",
+    "import { realpathSync } from 'node:fs'",
     'return realpathSync(i.talosHome)',
     'cwd = realpathSync(given)',
   ],

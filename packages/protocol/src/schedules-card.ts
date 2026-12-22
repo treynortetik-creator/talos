@@ -3,6 +3,7 @@
 // real bridge's `card.create` equals it for the same inputs.
 import { payloadHash } from './canonical.ts'
 import { riskForTrust } from './config.ts'
+import { MAX_FRAME_BYTES } from './errors.ts'
 import { heartbeatMuteOnlyChange } from './heartbeat.ts'
 import { heartbeatSection } from './heartbeat-card.ts'
 import { bindingFrom, type CardT } from './models.ts'
@@ -18,10 +19,28 @@ import {
   type ScheduleWhenT,
   safeLine,
 } from './schedules.ts'
+import {
+  ACTING_BYTES_MAX,
+  actingList,
+  asPair as asPairWith,
+  baseCuts,
+  boundedWords,
+  CAN_ACT_WORDS,
+  DETAILS_JSON_BYTES_MAX,
+  detailFields,
+  GUARD_CUT_NOTE,
+  PROMPT_CUT_NOTE,
+  TOOL_CUT_LINE,
+  TOOL_DIFF_MAX,
+  toolListCut,
+  toolsCanAct,
+  toolWord,
+} from './schedules-card-details.ts'
+import { lineDiff } from './schedules-diff.ts'
 import { clipUnits } from './untrusted.ts'
 
 export const SCHEDULE_CARD_BODY_MAX_BYTES = 16 * 1024
-export const SCHEDULE_CARD_TRUNCATED = '… full text under Details'
+export const SCHEDULE_CARD_TRUNCATED = '… full text below'
 export const SCHEDULE_FULL_WARNING = 'Runs unattended with full permissions: it can do anything you can on this Mac.'
 // Owner call O2: a background card lives a day, like a chat card (it used to be 30 minutes, unseen).
 const EXPIRY_S = { chat: 86_400, background: 86_400 } as const
@@ -31,7 +50,13 @@ const EXPIRY_S = { chat: 86_400, background: 86_400 } as const
  * `base_etag` (update, delete) and its `schedule.content_hash` the adopt's `content_hash`, or the composer refuses (F4).
  * For adopt, `prompt`/`guard` are what's on disk.
  */
-export type ScheduleCardBase = { schedule: ScheduleT; prompt: string; guard: string | null }
+export type ScheduleCardBase = {
+  schedule: ScheduleT
+  prompt: string
+  guard: string | null
+  /** Chronos cut the prompt at 64 KiB before it reached the card: the end is not shown (#1763). */
+  prompt_truncated?: boolean
+}
 
 /**
  * What Chronos's approved record holds (N7). `fields` are the hashed record fields as approved; when the scheduler
@@ -213,17 +238,8 @@ function memoryBody(
   if (!inSession) lines.push(...needsChronosLine(chronosMemory))
   return lines
 }
-/**
- * Tools a restricted job may hold that only read (#1761). The list is an allow-list: any other tool (Bash, Edit, Write, an MCP
- * service, Task, WebFetch...) can do more than read, so the card says so first. Compared by base name (before "("), any case.
- */
-const READ_ONLY_TOOLS = new Set(['read', 'grep', 'glob', 'ls', 'websearch', 'todowrite'])
-export const CAN_ACT_WORDS = 'Can do more than read (run commands, change files or use connected services).'
-const toolBase = (t: string) => (t.trim().split('(')[0] ?? '').trim().toLowerCase()
-/** True when any of a restricted job's tools can do more than read. */
-export function toolsCanAct(tools: readonly string[]): boolean {
-  return tools.some((t) => !READ_ONLY_TOOLS.has(toolBase(t)))
-}
+
+export { CAN_ACT_WORDS, toolsCanAct }
 
 /**
  * The "As" words. A restricted job lists its real tools, the warning first, clipped to `max` characters with "… N more" so the
@@ -236,9 +252,11 @@ export function permissionWords(p: ScheduleT['permissions'], tools: readonly str
     if (!tools.length) return `${head}no tools`
     const all = `${head}${tools.join(', ')}`
     if (all.length <= max) return all
+    // clipped: the tools that can act come first, so a harmless run of tools never pushes one out (#1763)
+    const ordered = [...tools.filter((t) => toolsCanAct([t])), ...tools.filter((t) => !toolsCanAct([t]))]
     for (let n = tools.length - 1; n >= 0; n--) {
       const rest = tools.length - n
-      const text = `${head}${tools.slice(0, n).join(', ')}${n ? ' ' : ''}… ${rest} more`
+      const text = `${head}${ordered.slice(0, n).join(', ')}${n ? ' ' : ''}… ${rest} more`
       if (text.length <= max) return text
     }
     return `${head}… ${tools.length} more`.slice(0, max)
@@ -260,7 +278,11 @@ const TOOLS_UNKNOWN_WORDS =
  * What an outside edit did to a job's tools and permissions, against what was approved (#1765): the widening call-out first,
  * then each added tool as "+ tool" and each dropped one as "- tool". Whole lists, never clipped (they are compared and bound).
  */
-function toolsDiff(was: NonNullable<ScheduleApproved['tools']>, cur: ScheduleT): { text: string; widened: boolean } {
+function toolsDiff(
+  was: NonNullable<ScheduleApproved['tools']>,
+  cur: ScheduleT,
+  full = true,
+): { text: string; widened: boolean } {
   const lines: string[] = []
   const wasList = was.permissions === 'restricted' ? was.allowed_tools : []
   const nowList = cur.permissions === 'restricted' ? cur.allowed_tools : []
@@ -283,13 +305,25 @@ function toolsDiff(was: NonNullable<ScheduleApproved['tools']>, cur: ScheduleT):
   const toCommand = cur.permissions === 'command' && was.permissions !== 'command'
   if (toFull) lines.push('Wider than approved: it now runs with full permissions.')
   if (toCommand) lines.push('Wider than approved: it now runs a command (edited at the Mac, not shown here).')
-  if (acting.length) lines.push(`Wider than approved. ${CAN_ACT_WORDS} New: ${acting.join(', ')}`)
-  if (was.permissions !== cur.permissions)
-    lines.push(
-      `As: ${permissionWords(was.permissions, was.allowed_tools, Infinity)} → ${permissionWords(cur.permissions, cur.allowed_tools, Infinity)}`,
-    )
-  for (const t of added) lines.push(`+ ${t}`)
-  for (const t of removed) lines.push(`- ${t}`)
+  if (acting.length) lines.push(`Wider than approved. ${CAN_ACT_WORDS} New: ${actingList(acting)}`) // the tools that widen it come first, bounded by bytes: the rest is in the fields below
+  if (was.permissions !== cur.permissions) {
+    const pair = asPair(was, cur, full)
+    lines.push(`As: ${pair.before} → ${pair.after}`)
+  }
+  // shown bounded (#1763): the whole added and removed lists stay in the fields below
+  const room = (items: string[], sign: string) => {
+    if (full || (items.join('').length <= TOOL_DIFF_MAX && utf8(items.join('')) <= ACTING_BYTES_MAX))
+      return items.map((t) => `${sign} ${t}`)
+    const shown: string[] = []
+    let used = 0
+    for (const t of items) {
+      if (used + t.length > TOOL_DIFF_MAX || used + utf8(t) > ACTING_BYTES_MAX) break
+      shown.push(`${sign} ${t}`)
+      used += utf8(t)
+    }
+    return [...shown, `${sign} … ${items.length - shown.length} more (full list below)`]
+  }
+  lines.push(...room(added, '+'), ...room(removed, '-'))
   const same = was.permissions === cur.permissions && !added.length && !removed.length
   return {
     text: same && !cutList ? 'Tools: unchanged' : `Tools (approved → on disk now):\n${lines.join('\n')}`,
@@ -438,12 +472,19 @@ function heartbeatRows(
   })
 }
 
+/** Bytes kept free below the frame limit for the frame's own envelope and what the bridge may add to a card (a warning). */
+const FRAME_MARGIN_BYTES = 8_192
 const utf8 = (s: string) => new TextEncoder().encode(s).length
+const asPair = (was: Parameters<typeof asPairWith>[0], now: Parameters<typeof asPairWith>[1], full: boolean) =>
+  asPairWith(was, now, full, permissionWords)
 
-/** Caps text at `max` UTF-8 bytes, ending with "… full text under Details" when cut. */
-export function capBody(text: string, max = SCHEDULE_CARD_BODY_MAX_BYTES): string {
+/** Kept free for the line that names what is only on the Mac: added to a body that just fits, it would push the end off unsaid (#1763). */
+const CUT_LINE_ROOM = 256
+
+/** Caps text at `max` UTF-8 bytes, ending with "… full text below" when cut. */
+export function capBody(text: string, max = SCHEDULE_CARD_BODY_MAX_BYTES, marker = SCHEDULE_CARD_TRUNCATED): string {
   if (utf8(text) <= max) return text
-  const tail = `\n${SCHEDULE_CARD_TRUNCATED}`
+  const tail = `\n${marker}`
   const room = max - utf8(tail)
   let out = ''
   let used = 0
@@ -456,102 +497,12 @@ export function capBody(text: string, max = SCHEDULE_CARD_BODY_MAX_BYTES): strin
   return `${out}${tail}`
 }
 
-function splitLines(s: string): string[] {
-  if (s === '') return []
-  const lines = s.split('\n')
-  if (lines[lines.length - 1] === '') lines.pop()
-  return lines
-}
-
-type Op = { t: ' ' | '-' | '+'; line: string }
-
-function diffOps(a: string[], b: string[]): Op[] {
-  let pre = 0
-  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++
-  let suf = 0
-  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++
-  const am = a.slice(pre, a.length - suf)
-  const bm = b.slice(pre, b.length - suf)
-  const mid: Op[] = []
-  if (am.length * bm.length > 4_000_000) {
-    for (const l of am) mid.push({ t: '-', line: l })
-    for (const l of bm) mid.push({ t: '+', line: l })
-  } else {
-    // LCS table over the differing middle only
-    const n = am.length
-    const m = bm.length
-    const L = new Uint32Array((n + 1) * (m + 1))
-    for (let i = n - 1; i >= 0; i--)
-      for (let j = m - 1; j >= 0; j--)
-        L[i * (m + 1) + j] =
-          am[i] === bm[j]
-            ? (L[(i + 1) * (m + 1) + j + 1] as number) + 1
-            : Math.max(L[(i + 1) * (m + 1) + j] as number, L[i * (m + 1) + j + 1] as number)
-    let i = 0
-    let j = 0
-    while (i < n && j < m) {
-      if (am[i] === bm[j]) {
-        mid.push({ t: ' ', line: am[i] as string })
-        i++
-        j++
-      } else if ((L[(i + 1) * (m + 1) + j] as number) >= (L[i * (m + 1) + j + 1] as number)) {
-        mid.push({ t: '-', line: am[i++] as string })
-      } else {
-        mid.push({ t: '+', line: bm[j++] as string })
-      }
-    }
-    while (i < n) mid.push({ t: '-', line: am[i++] as string })
-    while (j < m) mid.push({ t: '+', line: bm[j++] as string })
-  }
-  return [
-    ...a.slice(0, pre).map((line) => ({ t: ' ' as const, line })),
-    ...mid,
-    ...a.slice(a.length - suf).map((line) => ({ t: ' ' as const, line })),
-  ]
-}
-
-/** Unified line diff (3 lines of context, `@@ -a,b +c,d @@` hunks). '' when the texts are equal. */
-export function lineDiff(before: string, after: string, context = 3): string {
-  const ops = diffOps(splitLines(before), splitLines(after))
-  if (!ops.some((o) => o.t !== ' ')) return ''
-  // old/new line numbers before each op
-  const oldNo: number[] = []
-  const newNo: number[] = []
-  let on = 1
-  let nn = 1
-  for (const o of ops) {
-    oldNo.push(on)
-    newNo.push(nn)
-    if (o.t !== '+') on++
-    if (o.t !== '-') nn++
-  }
-  const changed = ops.map((o, i) => (o.t === ' ' ? -1 : i)).filter((i) => i >= 0)
-  const hunks: Array<[number, number]> = []
-  for (const c of changed) {
-    const lo = Math.max(0, c - context)
-    const hi = Math.min(ops.length - 1, c + context)
-    const last = hunks[hunks.length - 1]
-    if (last && lo <= last[1] + 1) last[1] = Math.max(last[1], hi)
-    else hunks.push([lo, hi])
-  }
-  const out: string[] = []
-  for (const [lo, hi] of hunks) {
-    const slice = ops.slice(lo, hi + 1)
-    const oldLen = slice.filter((o) => o.t !== '+').length
-    const newLen = slice.filter((o) => o.t !== '-').length
-    const oldStart = oldLen === 0 ? (oldNo[lo] as number) - 1 : (oldNo[lo] as number)
-    const newStart = newLen === 0 ? (newNo[lo] as number) - 1 : (newNo[lo] as number)
-    out.push(`@@ -${oldStart},${oldLen} +${newStart},${newLen} @@`)
-    for (const o of slice) out.push(`${o.t}${o.line}`)
-  }
-  return out.join('\n')
-}
-
 function changeLines(
   change: ScheduleChangeT & { op: 'update' },
   base: ScheduleCardBase | null,
   opts: ComposeScheduleCardOpts,
   preview: SchedulePreviewT,
+  full: boolean,
 ): string[] {
   const cur = base?.schedule
   const s = change.set
@@ -571,11 +522,8 @@ function changeLines(
     const p = s.permissions ?? cur?.permissions ?? 'full'
     const t = s.allowed_tools ?? cur?.allowed_tools ?? []
     // the body shows the whole lists: a clipped pair could read the same and hide the change (only the As row is capped)
-    row(
-      'As',
-      cur ? permissionWords(cur.permissions, cur.allowed_tools, Infinity) : undefined,
-      permissionWords(p, t, Infinity),
-    )
+    const pair = asPair(cur, { permissions: p, allowed_tools: t }, full)
+    row('As', pair.before, pair.after)
   }
   if (s.model !== undefined) row('Model', cur ? (cur.model ?? 'default') : undefined, s.model ?? 'default')
   if (s.notify !== undefined) row('Notify', cur?.notify, s.notify)
@@ -631,13 +579,50 @@ function settingsLines(
   ]
 }
 
-function fieldWords(k: (typeof ADOPT_FIELDS)[number], s: Pick<ScheduleT, (typeof ADOPT_FIELDS)[number]>): string {
+function fieldWords(
+  k: (typeof ADOPT_FIELDS)[number],
+  s: Pick<ScheduleT, (typeof ADOPT_FIELDS)[number]>,
+  full = true,
+): string {
   if (k === 'model') return s.model ?? 'default'
   if (k === 'runner') return runnerWords(s.runner)
-  if (k === 'permissions' || k === 'allowed_tools') return permissionWords(s.permissions, s.allowed_tools, Infinity) // unclipped: compared
+  if (k === 'permissions' || k === 'allowed_tools')
+    return full
+      ? permissionWords(s.permissions, s.allowed_tools, Infinity) // whole when compared
+      : boundedWords(permissionWords, s.permissions, s.allowed_tools) // bounded when shown: can-act tools first
   return s.kind
 }
 const FIELD_LABEL = { kind: 'Kind', runner: 'Runs', permissions: 'As', allowed_tools: 'As', model: 'Model' } as const
+
+/** The notes for a prompt or guard that reached the card cut (#1763). */
+function cutNotes(base: ScheduleCardBase | null, o: { prompt: boolean; guard: boolean }): string[] {
+  const c = baseCuts(base)
+  return [...(o.guard && c.guard ? [GUARD_CUT_NOTE] : []), ...(o.prompt && c.prompt ? [PROMPT_CUT_NOTE] : [])]
+}
+
+/**
+ * When the "As" row clips the tool list and the body does not list the tools anywhere (the job's tools are not what this card
+ * changes), a line that says how many there are, which can act, and where the whole list is (#1763). Null when not needed.
+ */
+function toolsPointerLine(
+  change: ScheduleChangeT,
+  approved: ScheduleApproved | null,
+  base: ScheduleCardBase | null,
+): string | null {
+  const eff = effective(change, base)
+  if (eff.permissions !== 'restricted' || eff.allowed_tools.length === 0) return null
+  if (permissionWords(eff.permissions, eff.allowed_tools, Infinity).length <= 500) return null // the "As" row shows it whole
+  const listed =
+    change.op === 'create' ||
+    change.op === 'delete' ||
+    (change.op === 'update' && (change.set.permissions !== undefined || change.set.allowed_tools !== undefined)) ||
+    (change.op === 'adopt' && !approved?.tools && !approved?.fields)
+  if (listed) return null
+  const acting = eff.allowed_tools.filter((t) => toolsCanAct([t]))
+  const list = acting.length ? actingList(acting) : ''
+  const more = list.endsWith('(full list below)')
+  return `Tools on disk now: ${toolWord(eff.allowed_tools.length)}${acting.length ? `; some can do more than read (run commands, change files or use connected services): ${list}` : ''}${more ? '' : ' (full list below)'}`
+}
 
 function guardAndJob(guard: string | null, prompt: string): string {
   return guard ? `--- standing rules (guard) ---\n${guard}\n--- job ---\n${prompt}` : prompt
@@ -648,12 +633,19 @@ function body(
   preview: SchedulePreviewT,
   approved: ScheduleApproved | null,
   opts: ComposeScheduleCardOpts,
+  full = true,
 ): string {
   const base = opts.base
   switch (change.op) {
     case 'create': {
       // the normalized record exactly as it will be written (S8.2): settings first, then the meta, then the prompt
-      const head = [timesLine(change, base), ...settingsLines(change.draft, opts.chronosMemory)]
+      // the tools go in the body too, can-act first when a long list is bounded: the destination row clips at 500 characters (#1763)
+      const eff = effective(change, base)
+      const asLine =
+        eff.permissions === 'restricted' && eff.allowed_tools.length
+          ? `As: ${full ? permissionWords(eff.permissions, eff.allowed_tools, Infinity) : boundedWords(permissionWords, eff.permissions, eff.allowed_tools)}`
+          : null
+      const head = [timesLine(change, base), asLine, ...settingsLines(change.draft, opts.chronosMemory)]
         .filter((l) => l !== null)
         .join('\n')
       const meta = metaSection(change, base)
@@ -661,13 +653,16 @@ function body(
     }
     case 'update': {
       const parts: string[] = []
-      const lines = changeLines(change, base, opts, preview)
+      const lines = changeLines(change, base, opts, preview, full)
       const tl = change.set.when === undefined ? timesLine(change, base) : null // a moved schedule has it in its own row
       if (tl) lines.unshift(tl)
       if (lines.length) parts.push(lines.join('\n'))
+      const pointer = full ? null : toolsPointerLine(change, approved, base)
+      if (pointer) parts.push(pointer)
       const meta = metaSection(change, base)
       if (meta) parts.push(meta)
       if (change.set.prompt !== undefined) {
+        parts.push(...cutNotes(base, { prompt: true, guard: false }))
         const d = base ? lineDiff(base.prompt, change.set.prompt) : ''
         parts.push(d ? `Prompt:\n${d}` : base ? 'Prompt: unchanged' : `Prompt:\n${change.set.prompt}`)
       }
@@ -678,37 +673,45 @@ function body(
         (l) => l !== null,
       )
       const meta = metaSection(change, base)
-      return `${head.join('\n')}${meta ? `\n\n${meta}` : ''}${base ? `\n\n${guardAndJob(null, base.prompt)}` : ''}`
+      return `${head.join('\n')}${meta ? `\n\n${meta}` : ''}${base ? `\n\n${[...cutNotes(base, { prompt: true, guard: false }), guardAndJob(null, base.prompt)].join('\n\n')}` : ''}`
     }
     case 'adopt': {
       if (!base) return 'Never approved.'
       const cur = base.schedule
       // Adopt approves everything content_hash covers (kind, command, permissions, tools, model, runner), not just text
       const settings = ADOPT_FIELDS.filter((k) => k !== 'allowed_tools') // the As row shows permissions and tools
-      const now = settings.map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur)}`)
+      const now = settings.map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur, full)}`)
+      if (toolListCut(cur) && approved?.tools === undefined) now.push(TOOL_CUT_LINE) // (the approved-tools diff says it itself)
       const tl = timesLine(change, base)
       if (tl) now.push(tl)
       const meta = metaSection(change, base, approved)
       if (meta) now.push('', meta)
       if (cur.kind === 'command') now.push(COMMAND_LINE)
       if (!approved)
-        return `Never approved. This is what's on disk now, and what approving makes runnable:\n\n${now.join('\n')}\n\n${guardAndJob(base.guard, base.prompt)}`
+        return `Never approved. This is what's on disk now, and what approving makes runnable:\n\n${now.join('\n')}\n\n${[...cutNotes(base, { prompt: true, guard: true }), guardAndJob(base.guard, base.prompt)].join('\n\n')}`
       const parts: string[] = ['Changed outside the app. Approved → what is on disk now.']
       if (approved.fields) {
         const was = { ...cur, ...approved.fields } as ScheduleT
         const moved = settings
           .filter((k) => fieldWords(k, was) !== fieldWords(k, cur))
-          .map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, was)} → ${fieldWords(k, cur)}`)
+          .map((k) => {
+            if (k !== 'permissions') return `${FIELD_LABEL[k]}: ${fieldWords(k, was)} → ${fieldWords(k, cur)}`
+            const pair = asPair(was, cur, full)
+            return `${FIELD_LABEL[k]}: ${pair.before} → ${pair.after}`
+          })
         if (approved.fields.command !== undefined && cur.kind === 'command')
           moved.push('Command: changed at the Mac (not shown here; review it at the Mac first)')
         parts.push(moved.length ? `Settings:\n${moved.join('\n')}` : 'Settings: unchanged')
+        if (toolListCut(cur)) parts.push(TOOL_CUT_LINE)
         // times and meta are in content_hash too, and the scheduler records no approved copy of them: show what is on disk
         if (tl) parts.push(tl)
         if (meta) parts.push(meta)
       } else if (approved.tools) {
         // the approved tools and mode are on record: a diff. The other settings still are not, so list what is on disk
-        parts.push(toolsDiff(approved.tools, cur).text)
-        const rest = settings.filter((k) => k !== 'permissions').map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur)}`)
+        parts.push(toolsDiff(approved.tools, cur, full).text)
+        const rest = settings
+          .filter((k) => k !== 'permissions')
+          .map((k) => `${FIELD_LABEL[k]}: ${fieldWords(k, cur, full)}`)
         if (tl) rest.push(tl)
         if (cur.kind === 'command') rest.push(COMMAND_LINE)
         parts.push(
@@ -721,12 +724,18 @@ function body(
           `Settings approved with it (the scheduler doesn't record their approved values, so check them):\n${now.join('\n')}`,
         )
       }
+      // the guard and prompt diff come after the (bounded) tool rows, settings and meta, so a long tool list can never push them below the cut (#1763)
+      const pointer = full ? null : toolsPointerLine(change, approved, base)
+      if (pointer) parts.push(pointer)
+      const text: string[] = cutNotes(base, { prompt: true, guard: true })
       const g = lineDiff(approved.guard ?? '', base.guard ?? '')
-      if (g) parts.push(`Standing rules:\n${g}`)
+      if (g) text.push(`Standing rules:\n${g}`)
       if (cur.kind !== 'command') {
         const p = lineDiff(approved.prompt, base.prompt)
-        parts.push(p ? `Prompt:\n${p}` : 'Prompt: unchanged')
+        text.push(p ? `Prompt:\n${p}` : 'Prompt: unchanged')
       }
+      // after the header, tools, the other settings rows and meta (the heartbeat argv is approved with the job, so it stays above the cut)
+      parts.push(...text)
       return parts.join('\n\n')
     }
   }
@@ -807,12 +816,28 @@ export function composeScheduleCard(
         { label: 'Posts to', value: clipUnits(opts.threadName(eff.thread_id), 500) },
         { label: 'Proposed by', value: proposedByWords(change.op, opts) },
       ]
-  const fullBody = body(change, preview, approved, opts)
+  const fullBody = body(change, preview, approved, opts, true)
+  const shownBody = body(change, preview, approved, opts, false)
   // F8: when the body is cut, the full new text still travels in the bound card (a read-only field = "Details")
   const newText = change.op === 'update' ? change.set.prompt : change.op === 'create' ? change.draft.prompt : undefined
+  const cut = utf8(shownBody) > SCHEDULE_CARD_BODY_MAX_BYTES - CUT_LINE_ROOM
   const overflowPrompt =
-    newText !== undefined && new TextEncoder().encode(fullBody).length > SCHEDULE_CARD_BODY_MAX_BYTES ? newText : null
+    newText !== undefined && (cut || utf8(fullBody) > SCHEDULE_CARD_BODY_MAX_BYTES) ? newText : null
   const created = Date.parse(opts.now)
+  const newPromptFields: CardT['fields'] = overflowPrompt
+    ? [{ key: 'new_prompt', label: 'New prompt (full text)', value: overflowPrompt, editable: false, multiline: true }]
+    : []
+  const marker = (parts: string[]) =>
+    parts.length
+      ? `${SCHEDULE_CARD_TRUNCATED} (the end of ${parts.join(' and ')} is only on the Mac)`
+      : SCHEDULE_CARD_TRUNCATED
+  // a part too long even for Details says so in the marker, so "full text below" is never untrue
+  const bodyFor = (parts: string[]) =>
+    capBody(
+      !cut && parts.length ? `${shownBody}\n\n(the end of ${parts.join(' and ')} is only on the Mac)` : shownBody,
+      cut ? SCHEDULE_CARD_BODY_MAX_BYTES - CUT_LINE_ROOM : SCHEDULE_CARD_BODY_MAX_BYTES,
+      marker(parts),
+    )
   const card: CardT = {
     id: opts.cardId,
     thread_id: opts.threadId,
@@ -822,19 +847,9 @@ export function composeScheduleCard(
       120,
     ),
     destination,
-    body: capBody(fullBody),
+    body: bodyFor(['Tool lists (full)', 'Standing rules (full)', 'Prompt changes (full)']), // the longest marker, for sizing
     body_format: 'plain',
-    fields: overflowPrompt
-      ? [
-          {
-            key: 'new_prompt',
-            label: 'New prompt (full text)',
-            value: overflowPrompt,
-            editable: false,
-            multiline: true,
-          },
-        ]
-      : [],
+    fields: newPromptFields,
     attachments: [],
     primary_label: session ? 'Approve' : labels.primary,
     kill_label: session ? 'Not now' : labels.kill,
@@ -848,6 +863,31 @@ export function composeScheduleCard(
     created_at: new Date(created).toISOString(),
     expires_at: new Date(created + EXPIRY_S[opts.origin] * 1000).toISOString(),
   }
+  // Details fields share one budget in JSON-encoded UTF-8 bytes (a Chinese character is 3, a control character 6): what the
+  // frame limit leaves after everything else on the card, and at most DETAILS_JSON_BYTES_MAX with the new-prompt field (#1763)
+  const otherBytes = utf8(JSON.stringify(card)) - utf8(JSON.stringify(newPromptFields))
+  const newPromptBytes = utf8(JSON.stringify(newPromptFields))
+  const budgetBytes = Math.max(
+    0,
+    Math.min(
+      DETAILS_JSON_BYTES_MAX - newPromptBytes,
+      MAX_FRAME_BYTES - FRAME_MARGIN_BYTES - otherBytes - newPromptBytes,
+    ),
+  )
+  // whenever the shown body left something out (a bounded tool row or a cut), the whole text is in read-only Details fields
+  const { fields: details, cutParts } =
+    shownBody !== fullBody || cut || (change.op === 'adopt' && opts.base !== null && toolListCut(opts.base.schedule))
+      ? detailFields(change, approved, opts, cut, {
+          words: permissionWords,
+          diff: lineDiff,
+          toolsBounded: shownBody !== fullBody,
+          toolsPointer: toolsPointerLine(change, approved, opts.base) !== null,
+          metaText: metaSection(change, opts.base, approved),
+          budget: { bytes: budgetBytes, slots: 12 - newPromptFields.length },
+        })
+      : { fields: [], cutParts: [] }
+  card.body = bodyFor(cutParts)
+  card.fields = [...newPromptFields, ...details]
   if (opts.reason) card.summary = clipUnits(opts.reason, 280)
   if (eff.permissions === 'full' && change.op !== 'delete') card.warning = SCHEDULE_FULL_WARNING
   else if (change.op === 'adopt' && approved?.tools && !approved.fields && opts.base) {

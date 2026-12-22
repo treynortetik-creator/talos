@@ -26,9 +26,11 @@ import {
   giveSession,
   newNonce,
   peekHandoff,
+  quietWake,
   releaseWorkerFiles,
   takeHandoff,
   takeWake,
+  WakeNotices,
   type WorkerEvent,
   writeNonce,
 } from '../worker-lifecycle/index.ts'
@@ -36,6 +38,7 @@ import { type ExpiryLine, watchAuthExpiry } from './auth-expiry.ts'
 import { childConfigDir } from './checks.ts'
 import { shareCommandsOf } from './command-share.ts'
 import { SdkContextRecorder } from './context-meter.ts'
+import { carryOutControl } from './control-notice.ts'
 import { workerRuntime } from './default-runtime.ts'
 import { createOwnerCardSink, type OwnerCardDeps } from './owner-card.ts'
 import { ownerStopTurn } from './owner-stop.ts'
@@ -221,6 +224,11 @@ export function createSdkRunner(p: SdkWiringPieces) {
       .then((a) => p.post?.(id, a.text)?.catch(() => undefined))
       .catch(() => p.audit('sdk_slash_failed', { thread: id }))
   }
+  const notices = new WakeNotices({
+    audit: p.audit,
+    wallMs: () => p.clock.now(),
+    post: (t, text, quiet) => p.post?.(t, text, quiet),
+  })
   let prunedAt = Number.NEGATIVE_INFINITY
   let backfilledAt = Number.NEGATIVE_INFINITY
   // the sessions run with the login env, so their transcripts are under that env's config folder (checks.ts resolves it for the child)
@@ -243,6 +251,7 @@ export function createSdkRunner(p: SdkWiringPieces) {
     /** Reads the hub's wake and control files for the sdk threads, and ends a session whose thread is not `sdk` any more. */
     async tick(): Promise<void> {
       all()
+      notices.retry()
       if (!haveList()) return // no good thread list yet: nothing is started, and nothing is switched out on a guess
       const ids = new Set(mine().map((t) => t.id))
       if (!owedKicked) {
@@ -287,15 +296,13 @@ export function createSdkRunner(p: SdkWiringPieces) {
               if (!decision) continue
               if (!decision.take) {
                 p.audit(decision.audit, { ...wakeAudit(wake, decision.why) })
-                if (decision.notice) await p.post?.(id, decision.notice)?.catch(() => undefined)
+                if (decision.notice) notices.say(id, wake.action, decision.notice, quietWake(wake))
                 continue
               }
             }
             if (wake.action === 'pointer') await runner.notify(id)
-            else if (wake.action === 'resume') await runner.notify(id, 'resume')
             else if (wake.action === 'command') await command(id, wake)
-            else if (wake.action === 'park') await runner.park(id, wake.reason === 'governor' ? 'cap' : 'owner')
-            else await runner.requestRestart(id, wake.action === 'fresh')
+            else await carryOutControl(runner, notices, p.audit, { ...wake, action: wake.action })
           }
         }),
       )

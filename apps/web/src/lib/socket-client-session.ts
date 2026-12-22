@@ -140,12 +140,14 @@ export function createClientSession(
       c.inboxSaveTimer = null
       c.stopPing()
       c.clearLinkTimers() // the probe and the stable timer
+      c.blocked.stop()
       if (c.flushRetryTimer) clearTimeout(c.flushRetryTimer)
       c.flushRetryTimer = null
       writtenOn.clear()
       releaseAllAcks()
       // Ends with the session: a read mark or an undo note from before a sign-out is not carried into the next one.
       c.readQueue.clear()
+      c.doneQueue.clear()
       c.unreadSeqs.clear()
       c.inboxBefore.clear()
       c.inboxForget()

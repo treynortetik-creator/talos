@@ -3,10 +3,10 @@
 import { type FleetModeT, MAIN_TMUX_SESSION, supervisorFresh } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { ppidViaPs } from '../permission/always-tools.ts'
-import { recordedSupervisor } from '../permission/main-sdk-proof.ts'
+import { supervisorPids } from '../permission/main-sdk-proof.ts'
 import { processGroup, processStartTime, sameStart } from '../proc-identity.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
-import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
+import { hostedSdkWorker } from '../sdk-thread/live-worker.ts'
 import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { boxAtColumn0, strangeRowUnder } from '../supervisor/box-frame.ts'
 import { inputBox, stripEscapes } from '../supervisor/screen.ts'
@@ -62,7 +62,7 @@ export async function activeFleetMode(ctx: BridgeContext, lead: string | undefin
     const config = ctx.config.thread(lead)
     if (!config) return
     if (configuredRuntime(ctx.config.config, config, ctx.config.sdkDefault) === 'sdk') {
-      const worker = liveSdkWorker(home, lead, ctx.clock.now())
+      const worker = hostedSdkWorker(home, lead, ctx.clock.now())
       return worker.entry && ours(worker.entry.pane_pid) ? parseFleetMode(worker.raw.sdk_reported_mode) : undefined
     }
     const file = new WorkersReader(home).read()
@@ -84,8 +84,8 @@ export async function activeFleetMode(ctx: BridgeContext, lead: string | undefin
     if (ctx.env.mainSdk) {
       const live = readMainLive(home)
       if (!live?.child || !live.start || !sameStart(live.start, processStartTime(live.child))) return
-      const supervisor = recordedSupervisor(home, ctx.clock.now())
-      return supervisor !== undefined && ppidViaPs(live.child) === supervisor
+      const parent = ppidViaPs(live.child)
+      return parent !== undefined && supervisorPids(home, ctx.clock.now()).includes(parent)
         ? parseFleetMode(live.reportedMode)
         : undefined
     }

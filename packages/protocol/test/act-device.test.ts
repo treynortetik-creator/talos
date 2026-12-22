@@ -154,7 +154,15 @@ describe('checkNativeAct with a certificate', () => {
 
 describe('actCertAppOnly: cards whose yes needs the app’s own signed tap', () => {
   const card = (over: Record<string, unknown>) =>
-    ({ kind: 'generic', fields: [], payload: undefined, ...over }) as never
+    ({
+      kind: 'generic',
+      title: 'Card',
+      primary_label: 'Yes',
+      destination: [],
+      fields: [],
+      payload: undefined,
+      ...over,
+    }) as never
   it('is false for every ordinary kind', () => {
     for (const kind of ['decision', 'generic', 'email', 'deploy', 'purchase', 'publish', 'message', 'delete', 'config'])
       expect(actCertAppOnly(card({ kind })), kind).toBe(false)
@@ -169,7 +177,11 @@ describe('actCertAppOnly: cards whose yes needs the app’s own signed tap', () 
 
 describe('the docs name every card a notification cannot approve', () => {
   // Keyed by the code's own list, so a new app-only kind fails here until both documents say it.
-  const NAMED: Record<(typeof APP_SIGNED_PAYLOADS)[number] | 'dialog' | 'talos_cli' | 'repeated_id', RegExp> = {
+  const NAMED: Record<
+    (typeof APP_SIGNED_PAYLOADS)[number] | 'dialog' | 'talos_cli' | 'repeated_id' | 'hidden_words',
+    RegExp
+  > = {
+    hidden_words: /words the notification hides/i,
     dialog: /menu/i,
     talos_cli: /(Talos|`talos-app`) commands/i,
     repeated_id: /(request id repeated|repeated request id)/i,

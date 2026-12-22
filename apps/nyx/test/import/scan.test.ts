@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { linkSync, mkdirSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { linkSync, lstatSync, mkdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { MAX_FILES, MAX_FILE_BYTES, readEntry, refuseFoldedDuplicates, scanFolder, type ScanEntry } from '../../src/import/scan.ts';
@@ -51,6 +51,43 @@ describe('scan', () => {
     expect(keys(r)).toEqual(['a.md']);
     // swap the link target after the scan: reads still use the fixed real root
     expect(readEntry(r.root, r.files[0]).ok).toBe(true);
+  });
+  it('does not read through a second name that is taken away after the open (#2118)', () => {
+    const outside = join(makeWiki({ 'secret.md': 'OUTSIDE-bytes-2118' }), 'secret.md');
+    const root = scanFolder(makeWiki(), counts()).root;
+    const abs = join(root, 'note.md');
+    // the entry as a scan records it when a folder was swapped for a link while it looked: the outside file, one name
+    const st = lstatSync(outside, { bigint: true });
+    const entry: ScanEntry = { key: 'note.md', abs, dev: st.dev, ino: st.ino };
+    linkSync(outside, abs);
+    // the name is gone while the handle is looked at, and is back before the path is asked again
+    const res = readEntry(root, entry, { afterOpen: () => unlinkSync(abs), afterStat: () => linkSync(outside, abs) });
+    expect(res).toEqual({ ok: false, reason: 'hardlink' });
+  });
+  /** `sub` of a wiki is a link to an outside folder for the look and the open; the entry recorded the outside file. */
+  const swappedFolder = () => {
+    const outside = makeWiki({ 'note.md': 'OUTSIDE-bytes-2118' });
+    const root = scanFolder(makeWiki({ 'sub/note.md': 'own' }), counts()).root;
+    const sub = join(root, 'sub');
+    const away = `${root}-away`;
+    const abs = join(sub, 'note.md');
+    const theirs = join(outside, 'note.md');
+    const st = lstatSync(theirs, { bigint: true });
+    const entry: ScanEntry = { key: 'sub/note.md', abs, dev: st.dev, ino: st.ino };
+    const toLink = () => { renameSync(sub, away); symlinkSync(outside, sub); };
+    const toReal = () => { unlinkSync(sub); renameSync(away, sub); };
+    toLink();
+    return { root, entry, abs, theirs, toLink, toReal };
+  };
+  it('does not read an outside file opened through a swapped folder and then linked into the wiki (#2118)', () => {
+    const s = swappedFolder();
+    const res = readEntry(s.root, s.entry, { afterStat: () => { s.toReal(); unlinkSync(s.abs); linkSync(s.theirs, s.abs); } });
+    expect(res).toEqual({ ok: false, reason: 'replaced' });
+  });
+  it('does not read an outside file when the folder is swapped back and forth around the path checks (#2118)', () => {
+    const s = swappedFolder();
+    const res = readEntry(s.root, s.entry, { afterStat: s.toReal, afterRealpath: s.toLink });
+    expect(res).toEqual({ ok: false, reason: 'replaced' });
   });
   it('refuses hard links, FIFOs; counts them', () => {
     const root = makeWiki({ 'a.md': 'x', 'b.md': 'y' });

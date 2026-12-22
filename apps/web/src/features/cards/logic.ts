@@ -147,6 +147,51 @@ function dialogLine(card: CardT, expired: boolean): string | null {
   return text ? `${card.result?.ok ? '✓' : '⚠'} ${text}` : '✓ Answered'
 }
 
+// The codes the bridge sends with `state: 'expired'`, each worded for what its sender means. A Map: a code such as
+// `constructor` must find nothing. `hash_mismatch` is not here: that card stays pending.
+const EXPIRED_REASON_WORDS = new Map<string, string>([
+  // the owner's tap was over ten minutes old when the relay took it (cards-ledger.ts), whatever the name says: the Mac may have been on
+  ['mac_offline_too_long', 'Your tap took too long to arrive, so nothing ran and this card was closed.'],
+  ['bridge_restarted', 'Talos restarted on your Mac, so this card was closed.'],
+  ['bridge_stopped', 'Talos stopped on your Mac, so this card was closed.'],
+  ['session_ended', 'Talos restarted on your Mac, so this prompt can no longer be answered here.'],
+  ['relay_off', 'Talos stopped relaying permission prompts, so this card was closed.'],
+  ['permission_repeat', 'You cleared this card. Nothing was sent: the prompt is still open at your Mac.'],
+  ['permission_closed', 'That prompt can no longer be answered from here, so this card was closed.'],
+  ['hook_gone', 'Talos lost touch with the prompt, so this card was closed.'],
+  ['replaced_by_hook', 'A newer card for the same request replaced this one.'],
+  ['prompt_over', 'The prompt was already over, so this card was closed.'],
+  ['timeout', 'Nobody answered in time, so this card was closed.'],
+  ['send_failed', 'Talos could not finish sending this, so this card was closed.'],
+  ['unblocked', 'Nobody answered in time, so your agent carried on without an answer.'],
+])
+
+// One word, or words joined by punctuation, is a code. A sentence has a space or ends in a full stop.
+const REASON_CODE = /^[a-z0-9]+(?:[_.:/-]+[a-z0-9]+)*$/i
+
+/**
+ * Why an expired card ended, in plain words, for one muted line under it. Null when there is nothing to add: a card that is
+ * not expired, no reason, the bare `expired` (it says what the line already does), or a machine code this app has no words for.
+ * Free text from the bridge is shown as it is (the caller shows its hidden characters); our own words name the host's computer.
+ */
+export function expiredReasonLine(card: Pick<CardT, 'state' | 'reason'>, host: Host | null = 'mac'): string | null {
+  const r = card.reason?.trim()
+  if (card.state !== 'expired' || !r || r === 'expired') return null
+  if (!REASON_CODE.test(r)) return r
+  const words = EXPIRED_REASON_WORDS.get(r)
+  return words === undefined ? null : placeWords(words, host)
+}
+
+// These end the card, not the prompt: the agent may still be waiting at the Mac.
+const PROMPT_MAY_BE_OPEN: readonly string[] = ['mac_offline_too_long', 'bridge_stopped', 'send_failed', 'hook_gone']
+
+/** `expiredReasonLine` for a dialog card: where the prompt itself may still be open, it also says where to answer it. */
+export function expiredDialogReasonLine(card: Pick<CardT, 'state' | 'reason'>, host: Host | null): string | null {
+  const line = expiredReasonLine(card, host)
+  if (line === null || !PROMPT_MAY_BE_OPEN.includes(card.reason?.trim() ?? '')) return line
+  return `${line} ${placeWords('If your agent is still waiting, answer it at your Mac.', host)}`
+}
+
 /**
  * The one-line summary shown after a decision (8.4 / 8.7). Null for a live pending card.
  */
@@ -177,7 +222,7 @@ function macCollapseLine(card: CardT, o: { agent: string; timeZone?: string; now
       // The Mac says nothing ran (the request was gone, Apps were off), or that it cannot tell whether the agent got the
       // decision ('unknown'): "ask it to retry" would be wrong either way. Show the Mac's own words.
       if (card.result?.ran === false || card.result?.ran === 'unknown') return `⚠ ${card.result.text}`
-      // the bridge says it in its host's words ("your computer" on Linux, "your PC" on Windows); the line below is the Mac's,
+      // an older bridge may say it in another host's words ("your computer", "your PC"); the line below is the Mac's,
       // turned into the host's by collapseLine
       if (card.kind === 'schedule' && /changed on your (?:Mac|computer|PC)\b/i.test(card.result?.text ?? ''))
         return '⚠ The job changed on your Mac before you approved. Nothing was saved.'

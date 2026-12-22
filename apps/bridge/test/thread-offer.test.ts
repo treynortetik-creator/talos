@@ -22,6 +22,7 @@ import { ThreadRouter } from '../src/router/router.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound } from '../src/tools/read-inbound.ts'
 import { readWake } from '../src/worker/files.ts'
+import { WorkerStore } from '../src/worker/store.ts'
 import {
   configCards,
   eventually,
@@ -1016,6 +1017,46 @@ describe('Keep waiting on a message parked while the session was busy', () => {
     expect((cards()[1] as CardT).kill_label).toBe('Drop it')
   })
 
+  // An older version changed the reason and left Keep waiting standing: such a row is written here as that version left it.
+  for (const reason of ['switched_off', 'files'] as const) {
+    test(`already stuck before the update (kept, reason "${reason}"): the next look offers it once, and Drop it settles it`, async () => {
+      await hub()
+      const c = await parked()
+      await tap(c, 'kill') // Keep waiting
+      await pump(() => expect(ended(c.id)?.result?.text).toBe('Waiting for Trip.'), 4_000)
+      await idle()
+      if (reason === 'switched_off')
+        ctx().config.update((cf) => ({
+          ...cf,
+          threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
+        }))
+      ctx().store.db.query('UPDATE route_offers SET reason = ? WHERE message_id = ?').run(reason, A1)
+      expect(offerRows()[0]).toMatchObject({ message_id: A1, card_id: c.id, reason })
+      expect(offerRows()[0]?.kept_at).not.toBeNull()
+      const look = async () => {
+        workers()
+        ;(h as Harness).bridge.optionCTick()
+        await router().offers.reconcile()
+        await idle()
+      }
+      await look()
+      expect(cards()).toHaveLength(2)
+      const again = cards()[1] as CardT
+      expect(again.primary_label).toBe('Have Main take it')
+      expect(again.kill_label).toBe('Drop it')
+      expect(offerOf(again).ids).toEqual([A1])
+      await look()
+      expect(cards()).toHaveLength(2) // the pending card stands: no second one
+      expect(mainGot(A1)).toHaveLength(0)
+      await tap(again, 'kill')
+      await pump(() => expect(ended(again.id)?.result?.text).toBe('Dropped.'), 4_000)
+      await look()
+      expect(offerRows()).toHaveLength(0)
+      expect(cards()).toHaveLength(2)
+      expect(mainGot(A1)).toHaveLength(0)
+    })
+  }
+
   test('the one fresh wake of the recovery is not spent while the session is busy: it comes once, when the session is free', async () => {
     await hub({ quiet: true })
     workers('busy', {})
@@ -1116,5 +1157,208 @@ describe('a card that expired', () => {
     expect(cards()).toHaveLength(0)
     expect(offerRows()).toHaveLength(0)
     expect(mainGot(CARD1)).toHaveLength(1)
+  })
+})
+
+describe('the words a card ends with are true (#1798)', () => {
+  const ownLead = (id = 'packing') =>
+    ctx().config.update((cf) => ({
+      ...cf,
+      threads: cf.threads.map((x) =>
+        x.id === id
+          ? {
+              ...x,
+              session: 'dedicated' as const,
+              session_opts: { cwd: '/home/alex/trip/packing', model: 'inherit', idle_park_min: 30 },
+            }
+          : x,
+      ),
+    }))
+  const back = () => workers('live', { session_id: SESSION_B, started_at: new Date(clock.now()).toISOString() })
+  const look = async () => {
+    ;(h as Harness).bridge.optionCTick()
+    await idle()
+  }
+  const endedCard = async (id: string) => {
+    await pump(() => expect(ended(id)).toBeDefined(), 4_000)
+    return ended(id) as { state: string; result: { ok: boolean; text: string; ran?: boolean } }
+  }
+  /** `ids` parked together on one card while the session is failed. */
+  const parkedTogether = async (ids: string[], thread = 'trip') => {
+    await hub({ quiet: true })
+    workers('failed', failed())
+    for (const id of ids) {
+      await router().route(owner(id, 'Book the hotel', { thread_id: thread, chat_id: thread }))
+      clock.advance(1_000)
+    }
+    await look()
+    await pump(() => expect(offerOf(cards().at(-1) as CardT).ids).toEqual(ids), 4_000)
+    await idle()
+    return cards().at(-1) as CardT
+  }
+  const parkedPacking = async () => {
+    await hub({ quiet: true })
+    workers('failed', failed())
+    await router().route(owner(P1, 'Pack the bags', { thread_id: 'packing', chat_id: 'packing' }))
+    const c = await oneCard()
+    await idle()
+    return c
+  }
+
+  test('a Retry copy went to the live session: the old card says it was sent again, not Answered', async () => {
+    const c = await parkedTogether([A1])
+    back()
+    await router().route(owner(`${A1}~retry~r1`), A1)
+    await look()
+    expect(store().claimedBy(`${A1}~retry~r1`)).toBeUndefined() // nobody has read the copy
+    expect(await endedCard(c.id)).toMatchObject({
+      state: 'failed',
+      result: { ok: false, ran: false, text: 'It was sent again.' },
+    })
+  })
+
+  test('a Retry copy that parks too: the old card says it was sent again and the copy has its own card', async () => {
+    const c = await parkedTogether([A1])
+    await router().route(owner(`${A1}~retry~r1`), A1)
+    await look()
+    expect((await endedCard(c.id)).result.text).toBe('It was sent again.')
+    expect(offerOf(cards().at(-1) as CardT).ids).toEqual([`${A1}~retry~r1`])
+  })
+
+  test('the message moved to the new lead: the old card says where it waits, not that it stopped waiting', async () => {
+    const c = await parkedPacking()
+    ownLead()
+    await look()
+    expect(store().claimedBy(P1)).toBeUndefined()
+    expect(await endedCard(c.id)).toMatchObject({
+      state: 'failed',
+      result: { ok: false, ran: false, text: "It is now waiting for packing's own session." },
+    })
+  })
+
+  test('the new lead read it before the card ended: the card names the thread that has it', async () => {
+    const c = await parkedPacking()
+    ownLead()
+    expect(store().rekey(P1, 'packing', clock.now(), clock.now() + HOUR, true)).toBe(true)
+    expect(store().claim(P1, 'worker:packing', clock.now())).toBe(true)
+    await look()
+    expect((await endedCard(c.id)).result.text).toBe('Answered by packing.')
+  })
+
+  test('a card whose messages went different ways says each of them', async () => {
+    const c = await parkedTogether([A1, B1, C1])
+    expect(store().claim(A1, 'worker:trip', clock.now())).toBe(true)
+    back()
+    await router().route(owner(`${B1}~retry~r1`), B1)
+    expect(store().supersede(C1, 'trip', clock.now(), 'dropped')).toBe(true)
+    await look()
+    expect((await endedCard(c.id)).result.text).toBe('Trip answered 1. 1 was sent again. 1 was dropped.')
+  })
+
+  // The app shows a `done` card as "Changed" and hides the words, so only a card whose messages were ALL read or taken may end `done`.
+  const LEAVES = {
+    answered: (id: string) => store().claim(id, 'worker:trip', clock.now()),
+    taken: (id: string) => store().claim(id, 'main', clock.now()),
+    resent: (id: string) => store().supersede(id, 'trip', clock.now(), 'resent'),
+    // the next look moves it: its thread has a lead of its own now
+    waiting: (id: string) => {
+      ownLead()
+      return store().claimedBy(id) === undefined
+    },
+    dropped: (id: string) => store().supersede(id, 'trip', clock.now(), 'dropped'),
+    too_old: (id: string) => store().supersede(id, 'trip', clock.now(), 'too_old'),
+  }
+  const WAYS = Object.keys(LEAVES) as (keyof typeof LEAVES)[]
+  const had = (way: string) => way === 'answered' || way === 'taken'
+  for (const [i, a] of WAYS.entries()) {
+    for (const b of WAYS.slice(i)) {
+      const done = had(a) && had(b)
+      test(`one message ${a}, one ${b}: the card ends ${done ? 'done' : 'with its words in view'}`, async () => {
+        const c = await parkedTogether([A1, B1], 'packing')
+        expect(LEAVES[a](A1)).toBe(true)
+        expect(LEAVES[b](B1)).toBe(true)
+        await look()
+        const end = await endedCard(c.id)
+        expect(end.state).toBe(done ? 'done' : 'failed')
+        expect(end.result.ok).toBe(done)
+        expect(end.result.ran).toBe(done ? undefined : false)
+      })
+    }
+  }
+
+  test('a Keep waiting tap after the thread read it kept nothing: the card shows who has it', async () => {
+    const c = await parkedTogether([A1])
+    expect(c.kill_label).toBe('Keep waiting')
+    expect(LEAVES.answered(A1)).toBe(true)
+    await tap(c, 'kill')
+    expect(await endedCard(c.id)).toMatchObject({
+      state: 'failed',
+      result: { ok: false, ran: false, text: 'Answered by Trip.' },
+    })
+  })
+
+  for (const action of ['primary', 'kill'] as const) {
+    test(`a ${action} tap after one was answered and one sent again shows both, and does nothing`, async () => {
+      const c = await parkedTogether([A1, B1])
+      expect(LEAVES.answered(A1)).toBe(true)
+      expect(LEAVES.resent(B1)).toBe(true)
+      await tap(c, action)
+      expect(await endedCard(c.id)).toMatchObject({
+        state: 'failed',
+        result: { ok: false, ran: false, text: 'Trip answered 1. 1 was sent again.' },
+      })
+      expect(mainGot(A1)).toHaveLength(0)
+      expect(mainGot(B1)).toHaveLength(0)
+    })
+
+    test(`a ${action} tap that arrives after the Retry says it was sent again, and does nothing`, async () => {
+      const c = await parkedTogether([A1])
+      back()
+      await router().route(owner(`${A1}~retry~r1`), A1)
+      await tap(c, action)
+      expect(await endedCard(c.id)).toMatchObject({ result: { ok: false, ran: false, text: 'It was sent again.' } })
+      expect(mainGot(A1)).toHaveLength(0)
+    })
+
+    test(`a ${action} tap that arrives after the move says where it waits, and does nothing`, async () => {
+      const c = await parkedPacking()
+      ownLead()
+      expect(store().rekey(P1, 'packing', clock.now(), clock.now() + HOUR, true)).toBe(true)
+      await tap(c, action)
+      expect(await endedCard(c.id)).toMatchObject({
+        result: { ok: false, ran: false, text: "It is now waiting for packing's own session." },
+      })
+      expect(mainGot(P1)).toHaveLength(0)
+      expect(store().claimedBy(P1)).toBeUndefined()
+    })
+  }
+
+  test('Drop it on a message that moved to its new lead does not say Dropped', async () => {
+    await hub({ quiet: true })
+    await router().route(owner(P1, 'Pack the bags', { thread_id: 'packing', chat_id: 'packing' }))
+    ctx().config.update((cf) => ({
+      ...cf,
+      threads: cf.threads.map((x) => (x.id === 'trip' ? { ...x, session: 'shared' as const } : x)),
+    }))
+    await look()
+    const c = await oneCard()
+    expect(c.kill_label).toBe('Drop it')
+    ownLead()
+    expect(store().rekey(P1, 'packing', clock.now(), clock.now() + HOUR, true)).toBe(true)
+    await tap(c, 'kill')
+    expect((await endedCard(c.id)).result.text).toBe("It is now waiting for packing's own session.")
+    expect(store().claimedBy(P1)).toBeUndefined()
+  })
+
+  test('why a message was retired survives a restart, and a database from before the column opens', async () => {
+    await hub({ quiet: true })
+    const { db } = ctx().store
+    await router().route(owner(A1))
+    expect(store().supersede(A1, 'trip', clock.now(), 'resent')).toBe(true)
+    expect(new WorkerStore(db).retiredAs(A1)).toBe('resent')
+    db.exec('ALTER TABLE claim_settled DROP COLUMN retired')
+    const old = new WorkerStore(db)
+    expect(old.retiredAs(A1)).toBeUndefined()
+    expect(old.isSettled(A1)).toBe(true)
   })
 })

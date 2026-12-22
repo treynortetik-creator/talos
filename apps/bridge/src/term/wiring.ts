@@ -7,6 +7,7 @@ import { MAIN_TMUX_SESSION, SHELL_OPENED_PREFIX, ThreadId, TMUX_SOCKET } from '@
 import { resolveOnPath } from '../claude-path.ts'
 import { type BridgeContext, postSystemNotice } from '../context.ts'
 import { cleanDeviceName } from '../enrollment.ts'
+import { configSyncFrame } from '../frames-out.ts'
 import { configuredRuntime } from '../sdk-thread/default-runtime.ts'
 import { noPanesMarked, TerminalFlip } from '../sdk-thread/terminal-flip.ts'
 import type { PaneIO } from '../session/typed-command.ts'
@@ -69,7 +70,7 @@ export function terminalFlip(ctx: BridgeContext, home: string): TerminalFlip {
     inherited: (id) => ctx.config.thread(id)?.runtime === undefined,
     defaultOn: () => ctx.config.sdkDefault,
     setRuntime: (id, to, restoreDefault) => {
-      ctx.config.update(
+      const after = ctx.config.update(
         (c) => ({
           ...c,
           threads: c.threads.map((t) => {
@@ -80,6 +81,11 @@ export function terminalFlip(ctx: BridgeContext, home: string): TerminalFlip {
         }),
         { flip: true }, // not told to the flip itself: only someone else's write is the owner's choice
       )
+      // the devices hold the old rev until told: their next settings change would be refused
+      void ctx.transport
+        .sendDurable(configSyncFrame(ctx.clock.now(), after))
+        .then(() => ctx.config.markSynced(after))
+        .catch((e) => ctx.log.warn('config.sync not sent', { error: (e as Error).message }))
       return true
     },
     // the Mac's own Resume: a control wake, which the pane engine turns into a start (held until the SDK side has let go of the thread)

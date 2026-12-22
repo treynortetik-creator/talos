@@ -55,9 +55,8 @@ def notices_block(C, cfg):
         try:
             with open(src, encoding="utf-8") as fh:
                 j = json.load(fh)
-            lines.append("- %s on %s: %s (report: %s)" % (str(j.get("job"))[:40], str(j.get("date"))[:10],
-                                                           "finished" if j.get("status") == "ok" else "FAILED",
-                                                           str(j.get("report"))[:200]))
+            lines.append(C.neutralize_control_tags("- %s on %s: %s (report: %s)" % (
+                str(j.get("job"))[:40], str(j.get("date"))[:10], "finished" if j.get("status") == "ok" else "FAILED", str(j.get("report"))[:200])))
             os.makedirs(seen, exist_ok=True)
             os.replace(src, os.path.join(seen, n))
         except Exception:

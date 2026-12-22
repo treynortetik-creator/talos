@@ -14,12 +14,11 @@
 # What it decides, in this order (each "no" ends it silently):
 #   1. Chronos is installed and is Talos's own for this checkout: the kit's record (~/.config/talos/chronos-dir) names this apps/chronos,
 #      ~/.local/share/chronos/bin/chronos and the config exist, and the live copy is not the checkout itself.
-#   2. The scheduler runs from that copy: the tick's launchd plist (a Mac) or systemd unit (Linux) names ~/.local/share/chronos. A Chronos that
+#   2. The scheduler runs from that copy: the tick's launchd plist names ~/.local/share/chronos. A Chronos that
 #      launchd runs from the checkout is never moved onto a copy.
-#   3. The copy differs from this checkout: bin lib ui hooks examples systemd (the folders install.sh copies), __pycache__ left out. This is
+#   3. The copy differs from this checkout: bin lib ui hooks examples (the folders install.sh copies), __pycache__ left out. This is
 #      the whole test, so a refresh that was skipped or failed is caught up by the next update, and so is a copy that was already old.
-# Then, keeping how it was installed (a refresh never changes that): --no-ui when no UI agent is installed (a Mac) or on Linux (no UI service
-# there), --no-load when the tick is not loaded, and the config's workspace and ui_port. A config it cannot read means the options cannot be known:
+# Then, keeping how it was installed (a refresh never changes that): --no-ui when no UI agent is installed, --no-load when the tick is not loaded, and the config's workspace and ui_port. A config it cannot read means the options cannot be known:
 # no refresh, said plainly.
 # New starts are held while the files are replaced: `chronos hold` makes the PAUSED marker the tick already honours (an owner's own PAUSED is
 # never touched; a hold left by a killed refresh is taken over after an hour), the refresh waits a moment for a tick that was mid-pass, asks
@@ -33,9 +32,8 @@
 # told once what is different and the update goes on without it. A move that died after the record (the tick or the agent's session hook still names the clone) is
 # done again. With CHRONOS_OLD_CLONE_UNSEEN=1 (the Mac auto-update, whose output only goes to a log) nothing is recorded as told.
 #
-# Environment: HOME, XDG_CONFIG_HOME, CHRONOS_CONFIG, CHRONOS_LAUNCHAGENTS_DIR and CHRONOS_SYSTEMD_DIR as the installer reads them. With
-# CHRONOS_TEST_MODE=1 only: CHRONOS_REFRESH_OS (a stand-in OS), CHRONOS_LAUNCHCTL, CHRONOS_SYSTEMCTL, CHRONOS_REFRESH_DEADLINE_S,
-# and CHRONOS_REFRESH_INSTALL_DEADLINE_S.
+# Environment: HOME, XDG_CONFIG_HOME, CHRONOS_CONFIG, and CHRONOS_LAUNCHAGENTS_DIR as the installer reads them. With
+# CHRONOS_TEST_MODE=1 only: CHRONOS_LAUNCHCTL, CHRONOS_REFRESH_DEADLINE_S and CHRONOS_REFRESH_INSTALL_DEADLINE_S.
 # macOS bash 3.2 safe: no GNU-only tools, no readlink -f, no mapfile, no timeout.
 set -u
 
@@ -44,8 +42,7 @@ LIVE="$HOME/.local/share/chronos"
 # the home folder with its links resolved: a path made with pwd -P (macOS: /var is a link to /private/var) must still match it
 HOMEP="$(cd "$HOME" 2>/dev/null && pwd -P || printf '%s' "$HOME")"
 CFG="${CHRONOS_CONFIG:-$HOME/.config/chronos/config.json}"
-OS="$(uname -s)"
-LCTL=launchctl; SCTL=systemctl; DL=20
+LCTL=launchctl; DL=20
 # The kit updater limits the whole refresh to 300 seconds. Leave room for four 20-second checks
 # (stale unhold, hold, busy, final unhold), the two-second tick wait and two seconds for installer rollback.
 INSTALL_DL=210
@@ -56,7 +53,7 @@ lineA() { echo "The scheduler was updated too."; }
 lineB() { echo "The scheduler wasn't updated this time ($1). It'll try again on the next update."; }
 lineC() { echo "The scheduler didn't finish updating ($1). Your Talos update is fine. Details: $LOG."; }
 if [ "${CHRONOS_TEST_MODE:-}" = 1 ]; then
-  OS="${CHRONOS_REFRESH_OS:-$OS}"; LCTL="${CHRONOS_LAUNCHCTL:-launchctl}"; SCTL="${CHRONOS_SYSTEMCTL:-systemctl}"; DL="${CHRONOS_REFRESH_DEADLINE_S:-20}"
+  LCTL="${CHRONOS_LAUNCHCTL:-launchctl}"; DL="${CHRONOS_REFRESH_DEADLINE_S:-20}"
   INSTALL_DL="${CHRONOS_REFRESH_INSTALL_DEADLINE_S:-$INSTALL_DL}"
 fi
 
@@ -92,14 +89,10 @@ fi
 # 0. the clone an older kit made (apps/chronos/old-clone.sh decides; refresh-live.sh, kit/install.sh and the root ./install.sh all use it)
 REC_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir"
 REC="$(cat "$REC_FILE" 2>/dev/null || true)"
-if [ "$OS" = Darwin ]; then TICKFILE="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist"
-else TICKFILE="${CHRONOS_SYSTEMD_DIR:-$HOME/.config/systemd/user}/chronos-tick.service"; fi
+TICKFILE="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.tick.plist"
 OLDMODE=0; OLDDIR=""; OLDHOOKONLY=0
 # the folder the scheduler runs from once it is on this checkout (a Mac keeps a copy of a Desktop, Documents or Downloads checkout)
-case "$OS" in
-  Darwin) case "$SRC" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*|"$HOMEP/Desktop"/*|"$HOMEP/Documents"/*|"$HOMEP/Downloads"/*) NEWRUN="$LIVE" ;; *) NEWRUN="$SRC" ;; esac ;;
-  *) NEWRUN="$LIVE" ;;
-esac
+case "$SRC" in "$HOME/Desktop"/*|"$HOME/Documents"/*|"$HOME/Downloads"/*|"$HOMEP/Desktop"/*|"$HOMEP/Documents"/*|"$HOMEP/Downloads"/*) NEWRUN="$LIVE" ;; *) NEWRUN="$SRC" ;; esac
 if [ -f "$SRC/old-clone.sh" ] && [ -n "$REC" ] && [ -f "$CFG" ]; then
   . "$SRC/old-clone.sh"
   OLDDIR="$(chronos_old_clone_dir)"
@@ -159,7 +152,7 @@ grep -qF "$LIVE/bin/chronos-tick.sh" "$TICKFILE" 2>/dev/null || exit 0
 
 # 3. the copy differs from the checkout
 differs=0
-for d in bin lib ui hooks examples systemd; do
+for d in bin lib ui hooks examples; do
   diff -rq -x __pycache__ "$SRC/$d" "$LIVE/$d" >/dev/null 2>&1 || { differs=1; break; }
 done
 [ "$differs" = 1 ] || exit 0
@@ -180,13 +173,8 @@ v = d.get(sys.argv[2])
 print("" if v is None else v)
 ' "$CFG" "$1" 2>/dev/null; }
 OPTS=()
-if [ "$OS" = Darwin ]; then
-  [ -f "${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.ui.plist" ] || OPTS+=(--no-ui)
-  "$LCTL" print "gui/$(id -u)/io.github.chronos.tick" >/dev/null 2>&1 || OPTS+=(--no-load)
-else
-  OPTS+=(--no-ui)                                               # the installer never makes a UI service on Linux
-  "$SCTL" --user is-enabled chronos-tick.timer >/dev/null 2>&1 || OPTS+=(--no-load)
-fi
+[ -f "${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}/io.github.chronos.ui.plist" ] || OPTS+=(--no-ui)
+"$LCTL" print "gui/$(id -u)/io.github.chronos.tick" >/dev/null 2>&1 || OPTS+=(--no-load)
 WS=""; PT=""
 if [ -n "$PY" ]; then
   HD=""
@@ -226,7 +214,7 @@ trap release EXIT
 trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 # the copy may have been refreshed by the one that held the lock a moment ago
 if [ "$OLDMODE" = 0 ]; then
-for d in bin lib ui hooks examples systemd; do
+for d in bin lib ui hooks examples; do
   diff -rq -x __pycache__ "$SRC/$d" "$LIVE/$d" >/dev/null 2>&1 || { differs=2; break; }
 done
 [ "$differs" = 2 ] || exit 0

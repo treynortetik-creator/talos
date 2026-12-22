@@ -62,7 +62,7 @@ function world(o: { platform?: NodeJS.Platform; relayUrl?: string | null } = {})
   const deps: FactsDeps = {
     now: clock.now,
     clock,
-    platform: o.platform ?? 'linux',
+    platform: o.platform ?? 'darwin',
     alive: () => true,
     bridge: { version: '0.1.9', commit: 'abc1234' },
     fetch: async () => {
@@ -84,6 +84,10 @@ function world(o: { platform?: NodeJS.Platform; relayUrl?: string | null } = {})
       calls.gh.push(args)
       return { code: 1, out: '' }
     },
+    // a Mac by default: never the host's ps, Spotlight or plutil (a test that needs an app sets its own, see installApp)
+    ps: async () => '',
+    mdfind: async () => '',
+    plutil: async () => undefined,
   }
   const w = (name: string, v: unknown) =>
     writeFileSync(join(home, name), typeof v === 'string' ? v : JSON.stringify(v), { mode: 0o600 })
@@ -268,7 +272,9 @@ describe('the shape', () => {
     expect(text).toMatch(/^lock: off$/m)
     expect(text).toMatch(/^relay reachable: yes$/m)
     expect(text).toMatch(/^cards: none pending$/m)
-    expect(text).toMatch(/^app: unknown \(no desktop app here\)$/m)
+    expect(text).toMatch(
+      /^app: unknown \(Talos\.app was not found \(status\.json, the running process and Spotlight named none\)\)$/m,
+    )
     expect(text).toMatch(/^main: unknown \(not a source checkout\)$/m)
     expect(out.every((l) => !l.includes('\n'))).toBe(true)
     expect(out.length).toBeGreaterThanOrEqual(15)
@@ -1250,7 +1256,7 @@ describe('read-only', () => {
     })
 
   test('with a live bridge holding history.sqlite open (-wal and -shm there): nothing changes either', async () => {
-    const w = fullHome('linux')
+    const w = fullHome('darwin')
     const live = new Database(paths(w.home).historyDb)
     live.exec('PRAGMA journal_mode = WAL')
     live.exec("INSERT INTO kv (key, value) VALUES ('x', 'y')")
@@ -1272,8 +1278,8 @@ describe('read-only', () => {
     expect(snapshot(w.root)).toEqual(before)
   })
 
-  test('the key store is only asked whether an item is there: facts never calls set or delete, and a Linux home with no chosen store is not given one', async () => {
-    const w = fullHome('linux')
+  test('the key store is only asked whether an item is there: facts never calls set or delete', async () => {
+    const w = fullHome('darwin')
     let wrote = 0
     const store: SecretStore = {
       backend: 'secret_service',
@@ -1288,6 +1294,42 @@ describe('read-only', () => {
     }
     await run(w, { secrets: store })
     expect(wrote).toBe(0)
+  })
+
+  test('a Mac with no store given asks the keychain program only to look, and writes nothing under the home', async () => {
+    const mac = world({ platform: 'darwin' })
+    writeConfig(mac.home, { peers: [peer('work')] })
+    const macBefore = snapshot(mac.root)
+    const calls: string[][] = []
+    const asked = [
+      '/usr/bin/security',
+      'find-generic-password',
+      '-s',
+      PEER_SECRET_SERVICE,
+      '-a',
+      peerSecretAccount('work'),
+    ]
+    const g = await collectFacts(mac.env, {
+      ...mac.deps,
+      secrets: undefined,
+      secretSpawn: async (argv) => {
+        calls.push(argv)
+        // only the peer's own item is there: asking about any other item finds nothing (44)
+        return argv.join('\u0000') === asked.join('\u0000')
+          ? { code: 0, stdout: 'attributes only', stderr: '' }
+          : { code: 44, stdout: '', stderr: '' }
+      },
+    })
+    expect(known(((known(g.peers as never).value as any[])[0] as any).secret_present).value).toBe(true)
+    expect(calls).toContainEqual(asked)
+    for (const c of calls) {
+      expect(c.slice(0, 2)).toEqual(['/usr/bin/security', 'find-generic-password'])
+      expect(c).not.toContain('-w')
+    }
+    expect(snapshot(mac.root)).toEqual(macBefore)
+  })
+
+  test('a Linux home with no chosen store is not given one', async () => {
     // the real opener, with nothing chosen yet: it must not probe, write secret-backend, or make a folder
     const bare = world({ platform: 'linux' })
     writeConfig(bare.home, { peers: [peer('work')] })

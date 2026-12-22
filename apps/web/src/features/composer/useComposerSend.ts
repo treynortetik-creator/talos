@@ -18,7 +18,7 @@ import { getPlatform, playChatSound, unlockChatAudio } from '../../lib/platform.
 import { MAX_MESSAGE_CHARS } from '../../lib/socketClient.ts'
 import type { Storage as AppStorage } from '../../lib/storage.ts'
 import type { useSessionController } from '../session/store.ts'
-import type { ReplyTarget } from './composerStore.ts'
+import type { PhonePick, ReplyTarget } from './composerStore.ts'
 import { type Chip, clearDraftAfterSend, composerResets, saveDraft, useComposerStore } from './composerStore.ts'
 import { dropKept, holdWords } from './fileWords.ts'
 import { composeWithQuotes, type TerminalQuote } from './terminalQuote.ts'
@@ -29,6 +29,8 @@ import { dropStoredReply } from './useReplyQuote.ts'
 const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/g
 const hasWords = (s: string) => s.replace(INVISIBLE, '').trim().length > 0
 
+/** How the note about a pick still on its way begins; it goes once the pick is over. */
+export const PICK_WAIT = 'Waiting for your'
 export type Note = { kind: 'ok' | 'pending' | 'error'; text: string }
 
 export function useComposerSend(o: {
@@ -38,6 +40,8 @@ export function useComposerSend(o: {
   text: string
   taRef: RefObject<HTMLTextAreaElement | null>
   chips: Chip[]
+  /** Picks the iPhone app has not answered yet: Send waits for them too. */
+  picks: PhonePick[]
   /** Terminal output quoted into this thread's draft: it goes out after the typed words. */
   quotes: TerminalQuote[]
   setChips: (next: Chip[] | ((cur: Chip[]) => Chip[])) => void
@@ -59,6 +63,7 @@ export function useComposerSend(o: {
     text,
     taRef,
     chips,
+    picks,
     quotes,
     setChips,
     replyTarget,
@@ -81,14 +86,24 @@ export function useComposerSend(o: {
   )
   const ready = chips.filter((c) => c.state === 'ready' && c.ref)
   const uploading = chips.some((c) => c.state === 'uploading')
+  const picking = picks[0]?.what
   // the trimmed text, as send() counts it: a full-length message with a trailing newline still goes as a message
   const tooLong = text.trim().length > MAX_MESSAGE_CHARS
-  const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading
+  const canSend = (hasWords(text) || ready.length > 0 || quotes.length > 0) && !uploading && !picking
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refs and state setters are stable; the list is kept as it was
   const send = useCallback(async () => {
     const startedIn = generation.current
     const sentText = taRef.current?.value ?? text
+    if (picking) {
+      // The same for a photo the phone is still getting: without it the caption would go alone
+      const wait = `${PICK_WAIT} ${picking}.`
+      setNote({
+        kind: 'pending',
+        text: sentText.trim().length > MAX_MESSAGE_CHARS ? wait : `${wait} Tap Stop waiting to send without it.`,
+      })
+      return
+    }
     if (uploading) {
       // Enter or a tap on Send while a file is still uploading: say why nothing goes yet, never nothing at all
       // (a text over the cap is waiting for its own .txt copy: removing that would not send it)
@@ -210,6 +225,7 @@ export function useComposerSend(o: {
   }, [
     ready,
     uploading,
+    picking,
     text,
     chips,
     quotes,

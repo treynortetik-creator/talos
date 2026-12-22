@@ -4,12 +4,15 @@ import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import type { ReactElement } from 'react'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { afterEach } from 'vitest'
+import { resetAnswerDrafts } from '../../src/features/cards/answerDrafts.ts'
 import { CardView } from '../../src/features/cards/CardView.tsx'
 import { ClientProvider, useTalos } from '../../src/lib/client.ts'
 import { createFakeClient, type FakeClient, type FakeClientOptions } from '../../src/lib/fakeClient.ts'
 
 // Vitest runs without globals, so Testing Library's automatic cleanup never registers.
 afterEach(cleanup)
+// Unsent answers outlive an unmount on purpose; a test starts without the last one's.
+afterEach(resetAnswerDrafts)
 
 export const FUTURE = '2099-01-01T00:00:00.000Z'
 

@@ -40,6 +40,7 @@ import { openHistory } from './history-store.ts'
 import { HubClient } from './hub/client.ts'
 import { HubServer } from './hub/server.ts'
 import { Inbound } from './inbound.ts'
+import { peerFrames } from './inbound-peer.ts'
 import { INSTRUCTIONS as INSTRUCTIONS_TEXT } from './instructions.ts'
 import { keylessMedia } from './keyless-media.ts'
 import { commitRotation, type KeyMaterial, loadBridgeKey, loadKeyFile } from './keys.ts'
@@ -779,7 +780,9 @@ export class Bridge {
     if (this.stopped) return
     if (this.clock.now() - this.lastPrune > PRUNE_EVERY_MS || this.clock.now() < this.lastPrune) this.prune()
     try {
-      if (this.ctx.config.reloadIfChanged() && this.client?.connected) this.syncConfig()
+      this.ctx.config.reloadIfChanged()
+      // not gated on the reload: an earlier reader (or an in-bridge write) may already have taken the change
+      if (this.client?.connected) this.syncConfig()
       this.noteTrust()
       // its own try: a store error here must never skip the rest of the poll
       try {
@@ -790,6 +793,7 @@ export class Bridge {
       this.ctx.permission.reconcile()
       // a fleet message a thread's own session queued (another process) is sent now, not at the outbox's next timer
       void this.ctx.peers?.drain()
+      if (this.inbound) peerFrames.retryHeld.call(this.inbound) // peer messages held while the inbox list could not be read
       await replayMainInbound(this.ctx, this.emitFn)
       if (this.statusWriter) await this.ctx.seen.resendToMain(this.ctx, (n) => this.deliver(n))
       await retryMainWake(this.ctx, this.log) // a wake Main's channel refused is sent again

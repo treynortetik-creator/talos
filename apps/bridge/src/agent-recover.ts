@@ -10,6 +10,7 @@ import {
   ErrorCode,
   type ErrorCodeT,
   type Frame,
+  HELPER_RESTART_TEXT,
   newUlid,
   RECOVER_NEEDS_MAC_TEXT,
   RECOVER_SENT_TEXT,
@@ -18,6 +19,7 @@ import type { BridgeContext } from './context.ts'
 import { writeJsonAtomic } from './fsutil.ts'
 import { RESET_REFUSAL, signedBeforeReset } from './history-recover.ts'
 import { say } from './owner-words.ts'
+import { restartedSince } from './restart-since.ts'
 import { isStopping, refuseWhenStopping } from './stopping.ts'
 import { replaceControl, stoppedAfter } from './supervisor/control-file.ts'
 import { supportsPhoneMainControl } from './supervisor/lock.ts'
@@ -167,6 +169,11 @@ export async function onAgentRecover(
   let text = RECOVER_SENT_TEXT
   try {
     if (parsed.data === 'restart') {
+      if (restartedSince(ctx.paths.home, f.ts, ctx.clock.now())) {
+        record(ctx, f.control_id, { ok: false, code: 'control_stale', text: HELPER_RESTART_TEXT.superseded })
+        finish()
+        return
+      }
       const proof = buildAgentRequestProof(raw)
       ctx.store.kvSet(key(f.control_id), 'pending')
       writeAgentRequest(ctx.paths.home, f.control_id, ctx.clock.now(), proof ? { proof } : {})

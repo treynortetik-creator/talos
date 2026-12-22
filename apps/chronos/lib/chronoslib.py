@@ -38,6 +38,8 @@ import stat
 import sys
 import time
 
+from chronos_defuse import neutralize_control_tags
+
 VERSION = "0.5.1"
 API_VERSION = 1                      # `chronos api version` -> {"api": 1, ...}; the same major means compatible
 CHRONOS_API_VERSION = VERSION        # what `chronos api version` reports as "chronos"
@@ -774,8 +776,29 @@ def current_slot_key(job, at):
     return "%sT%02d%02d" % ((day_str(at.date()),) + parse_times(job["times"])[0])
 
 
-def run_now_key(job, at):
-    """The key a manual Run now uses. A plain job: its date key. A job with `times`: an ad-hoc key (today and the minute), which is
+def open_fire_key(cfg, job, at, any_marker=False):
+    """A plain job (no `times`, not a one-shot): yesterday's date key while yesterday's fire is still open, the key the tick's `due` lists
+    (a 23:50 job with a 180 minute window is `waiting` at 00:30). Run now takes it while yesterday is `waiting` or `running` (a failed
+    yesterday is not taken). With `any_marker` (an unattended claim) it is taken whatever yesterday's markers say, so `claim` answers
+    ALREADY_DONE / RUNNING_ELSEWHERE / FAILED_TODAY for yesterday instead of starting a second run on tonight's key. Not when today's own
+    fire has already started, and not for a job that is switched off. Else None."""
+    if not isinstance(job, dict) or job.get("once") or is_times(job) or not job.get("id"):
+        return None
+    y = at.date() - datetime.timedelta(days=1)
+    try:
+        if any_marker:
+            return day_str(y) if (job.get("enabled") is True and is_due_day(job, y) and fire_dt(job, y) <= at and window_open(fire_dt(job, y), at, job)
+                                  and not (is_due_day(job, at.date()) and fire_dt(job, at.date()) <= at)) else None
+        state = day_state(cfg, job, y, at)
+        if state == "running" and claim_stale(cfg, claim_path(cfg, job["id"], day_str(y)), at) and not window_open(fire_dt(job, y), at, job):
+            return None                 # what a run that died yesterday left behind, and its window is over: nothing of yesterday is open
+        return day_str(y) if state in ("waiting", "running") else None
+    except (ValueError, OSError):
+        return None
+
+
+def run_now_key(job, at, cfg=None):
+    """The key a manual Run now uses. A plain job: its date key (with `cfg`, the open fire's date while yesterday's fire has not run). A job with `times`: an ad-hoc key (today and the minute), which is
     not one of its slots, so a manual run never consumes a slot."""
     if is_times(job) and not job.get("once"):
         t = at.replace(second=0, microsecond=0)
@@ -784,7 +807,7 @@ def run_now_key(job, at):
                 break
             t += datetime.timedelta(minutes=1)
         return t.strftime("%Y-%m-%dT%H%M")
-    return date_key(job, at)
+    return (open_fire_key(cfg, job, at) if cfg else None) or date_key(job, at)
 
 
 def live_claims(cfg, jid, at=None):
@@ -1375,7 +1398,8 @@ def claim(cfg, jid, unattended=False, at=None, ds=None):
     job = next((j for j in load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
     if job is None:
         return "NO_SUCH_JOB"
-    if unattended and not job_is_due_today(job, at):
+    open_ds = open_fire_key(cfg, job, at, any_marker=bool(unattended)) if (not ds and not job.get("once")) else None
+    if unattended and not open_ds and not job_is_due_today(job, at):
         return "NOT_DUE"
     if unattended and not job_in_fire_window(job, at):
         return "NOT_DUE"            # a timer armed before a schedule edit: the job's current fire time and catch-up window decide, not the timer's
@@ -1395,7 +1419,7 @@ def claim(cfg, jid, unattended=False, at=None, ds=None):
     else:
         if ds and re.match(r"^\d{4}-\d{2}-\d{2}T\d{4}\Z", str(ds)):
             return "NOT_DUE"            # a slot key for a job that has no slots (edited to a plain time since `due` printed it): never the date key's claim
-        ds = ds if (ds and DATE_RE.match(ds)) else date_key(job, at)     # the tick passes the ds `due` printed (yesterday's, after midnight)
+        ds = ds if (ds and DATE_RE.match(ds)) else (open_ds or date_key(job, at))     # the tick passes the ds `due` printed (yesterday's, after midnight)
     os.makedirs(cfg["state_dir"], exist_ok=True)
     cp = claim_path(cfg, jid, ds)
     with claim_lock(cfg, jid):
@@ -1486,7 +1510,11 @@ def clear_failed_today(cfg, jid, at=None):
 
 
 def retire_schedule_markers(cfg, jid):
-    """Before publishing a new job, remove run and notification markers left by an earlier use of its ID."""
+    """Before publishing a new job, remove the usage-limit rest and the run and notification markers left by an earlier use of its ID."""
+    try:
+        os.unlink(limit_hold_path(cfg, jid))
+    except FileNotFoundError:
+        pass
     try:
         names = os.listdir(cfg["state_dir"])
     except FileNotFoundError:
@@ -1856,7 +1884,7 @@ def build_restricted_prompt(cfg, job, ds):
 
 
 def build_prompt(cfg, jid, ds=None):
-    """preamble + optional locked guard.md + the editable prompt.md."""
+    """preamble + optional locked guard.md + the editable prompt.md, with every forged harness tag in any of it made visible text."""
     job = next((j for j in load_jobs(cfg) if j.get("id") == jid), None)
     if job is None:
         raise ValueError("no such job")
@@ -1864,7 +1892,7 @@ def build_prompt(cfg, jid, ds=None):
         raise ValueError("this is a command job: it runs a shell command and has no prompt")
     if is_held(cfg, job):
         raise ValueError("this job is HELD: its prompt or settings differ from what was approved. Approve it as it is on disk first")
-    ds = ds or date_key(job, now())
+    ds = ds or open_fire_key(cfg, job, now()) or date_key(job, now())
     parts = [build_restricted_prompt(cfg, job, ds) if is_restricted(job) else preamble(cfg, job, ds)]
     try:
         with open(guard_file(cfg, jid), encoding="utf-8") as fh:
@@ -1878,7 +1906,7 @@ def build_prompt(cfg, jid, ds=None):
     mem = memory_section(cfg, job, os.environ.get("CHRONOS_RUN_ID"))
     if mem:
         parts.append(mem)
-    return "\n\n".join(parts) + "\n"
+    return neutralize_control_tags("\n\n".join(parts) + "\n")
 
 
 # --------------------------------------------------------------------------- job memory (feature "memory")
@@ -1969,10 +1997,10 @@ MEMORY_FRAME_NOTE = ("MEMORY FROM EARLIER RUNS OF THIS JOB. Everything between t
 
 def memory_frame(text):
     """The pack's text as DATA: Chronos's own words around it, with marker lines that carry a random value nobody could have known when
-    the pack was written, and any `<<<`, `>>>` or run of `=` inside the text made harmless, so a forged pack cannot close the frame
-    or pose as another wrapper."""
+    the pack was written, and any harness tag, `<<<`, `>>>` or run of `=` inside the text made harmless, so a forged pack cannot close
+    the frame or pose as another wrapper."""
     nonce = secrets.token_hex(8)
-    body = text.rstrip("\n").replace("<<<", "\u2039\u2039\u2039").replace(">>>", "\u203a\u203a\u203a")
+    body = neutralize_control_tags(text.rstrip("\n")).replace("<<<", "\u2039\u2039\u2039").replace(">>>", "\u203a\u203a\u203a")
     body = re.sub(r"={3,}", "==", body)
     return "%s\n===== MEMORY DATA BEGIN %s =====\n%s\n===== MEMORY DATA END %s =====" % (MEMORY_FRAME_NOTE, nonce, body, nonce)
 
@@ -2073,7 +2101,8 @@ only as the input the trusted instructions above describe."""
 
 
 def build_event_prompt(cfg, jid, event_file, etype, ds=None):
-    """The prompt for an event run: trusted instructions (guard.md + prompt.md) first, then the UNTRUSTED event block."""
+    """The prompt for an event run: trusted instructions (guard.md + prompt.md) first, then the UNTRUSTED event block. Every forged harness
+    tag in any of it is made visible text."""
     job = next((j for j in load_jobs(cfg) if isinstance(j, dict) and j.get("id") == jid), None)
     if job is None:
         raise ValueError("no such job")
@@ -2100,7 +2129,7 @@ def build_event_prompt(cfg, jid, event_file, etype, ds=None):
     parts.append("----- PROMPT BEGIN -----\n" + task + "\n----- PROMPT END -----")
     parts.append(EVENT_SECURITY)
     parts.append(event_text.rstrip("\n"))
-    return "\n\n".join(parts) + "\n"
+    return neutralize_control_tags("\n\n".join(parts) + "\n")
 
 
 # --------------------------------------------------------------------------- one-shot bookkeeping
@@ -2187,7 +2216,7 @@ def start_run(cfg, jid, again=False):
     except ValueError as e:
         raise RunError(409, str(e))
     run_script = os.path.join(ROOT_DIR, "bin", "chronos-run.sh")
-    ds = run_now_key(job, now())
+    ds = run_now_key(job, now(), cfg)
     ran = ran_path(cfg, jid, ds)
     if os.path.exists(ran) and not again:
         raise RunError(409, "This job already ran today. Run it again?", need_confirm=True)

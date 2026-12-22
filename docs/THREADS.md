@@ -204,3 +204,7 @@ folder, the owner's files, or Claude Code's own session store. An archived threa
 session off), so nothing live is left behind. The app offers Delete only when the config the Mac sends carries `deleted_threads` (an empty list
 when none): only a Mac that guards, cleans up and keeps the ids sends it, and an older Mac or relay leaves it out. The hello has no free
 slot for a feature name, so this is the capability signal.
+
+When such a config arrives, the relay and the app take the deleted threads out of the unread counts (their mark-unread flags too), and
+nothing that comes later under a deleted id counts: no screen could clear it, so it would stay in the app icon's number. A thread that is
+merely missing from the config keeps its unread.

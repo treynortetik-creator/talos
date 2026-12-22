@@ -29,6 +29,8 @@ export type Chip = {
   /** True once those words are kept aside and the box has been emptied of them (see fileWords.ts). */
   kept?: boolean
 }
+/** A call to the iPhone app's own picker that has not answered yet (see useNativePick.ts). */
+export type PhonePick = { key: string; what: 'photo' | 'file' }
 export type SendFailure = { texts: string[]; message: string }
 /** `mention` adds a file's `@path` after the draft on the same line (see files/mention.ts). */
 export type Prefill = { text: string; mode: 'replace' | 'append' | 'mention' }
@@ -49,6 +51,13 @@ type State = {
   takeDropFocus(threadId: string): boolean
   chips: Record<string, Chip[]>
   setChips(threadId: string, next: Chip[] | ((cur: Chip[]) => Chip[])): void
+  /** Picks the iPhone app has not answered yet, under the thread each was made in: Send waits for them. */
+  picks: Record<string, PhonePick[]>
+  addPick(threadId: string, pick: PhonePick): void
+  hasPick(threadId: string, key: string): boolean
+  endPick(threadId: string, key: string): void
+  /** The owner stopped waiting: what those calls answer later is not attached. */
+  clearPicks(threadId: string): void
   /** Sends that failed after the owner left their thread: the words in the order the sends failed, and the failure line. */
   sendFailure: Record<string, SendFailure | undefined>
   addSendFailure(threadId: string, text: string, message: string): void
@@ -116,6 +125,21 @@ export const useComposerStore = create<State>((set, get) => ({
       const v = typeof next === 'function' ? next(cur) : next
       return { chips: { ...s.chips, [threadId]: v } }
     })
+  },
+  picks: {},
+  addPick(threadId, pick) {
+    set((s) => ({ picks: { ...s.picks, [threadId]: [...(ownValue(s.picks, threadId) ?? []), pick] } }))
+  },
+  hasPick(threadId, key) {
+    return (ownValue(get().picks, threadId) ?? []).some((p) => p.key === key)
+  },
+  endPick(threadId, key) {
+    set((s) => ({
+      picks: { ...s.picks, [threadId]: (ownValue(s.picks, threadId) ?? []).filter((p) => p.key !== key) },
+    }))
+  },
+  clearPicks(threadId) {
+    set((s) => ({ picks: { ...s.picks, [threadId]: [] } }))
   },
   sendFailure: {},
   addSendFailure(threadId, text, message) {
@@ -196,6 +220,7 @@ export const resetComposer = () => {
   clearing.clear()
   sendEmptied.clear()
   writes.clear()
+  loads.clear()
   cleanVer.clear()
   useComposerStore.setState(useComposerStore.getInitialState(), true)
 }
@@ -212,12 +237,15 @@ const clearing = new Map<string, number>()
 const sendEmptied = new Set<string>()
 /** Counts this page's own writes of a thread's draft, so a clear can tell that something newer than its read has landed. */
 const writes = new Map<string, number>()
+/** Counts reads of a thread's stored draft into a box, so a clear can tell that a box opened since it began has shown it. */
+const loads = new Map<string, number>()
 const bump = (m: Map<string, number>, k: string, by: number) => void m.set(k, (m.get(k) ?? 0) + by)
 
 export async function loadDraft(storage: Storage, threadId: string): Promise<string> {
   const stored = (await storage.get<string>('drafts', threadId)) ?? ''
   seenDraft.set(threadId, stored)
   otherTabDraft.delete(threadId)
+  bump(loads, threadId, 1)
   return stored
 }
 /**
@@ -229,6 +257,7 @@ export async function loadDraft(storage: Storage, threadId: string): Promise<str
 export async function clearDraftAfterSend(storage: Storage, threadId: string): Promise<void> {
   const settles = editVer.get(threadId) ?? 0
   const wrote = writes.get(threadId) ?? 0
+  const loadedAt = loads.get(threadId) ?? 0
   sendEmptied.add(threadId)
   bump(clearing, threadId, 1)
   try {
@@ -236,7 +265,12 @@ export async function clearDraftAfterSend(storage: Storage, threadId: string): P
     try {
       stored = (await storage.get<string>('drafts', threadId)) ?? ''
     } catch {
-      return // the read failed: not knowing what is stored is not "no draft", so another tab's words are kept
+      // the read failed: not knowing what is stored is not "no draft", so another tab's words are kept. The empty-box write
+      // is held back like another tab's draft, or a save timer still pending from the last keystroke would delete them.
+      // Not once this page has saved newer words, or opened the draft in a box again: deleting those must delete them. An
+      // edit that was never saved does not count, or typing and deleting would still remove the other tab's draft.
+      if ((writes.get(threadId) ?? 0) === wrote && (loads.get(threadId) ?? 0) === loadedAt) otherTabDraft.add(threadId)
+      return
     }
     if ((editVer.get(threadId) ?? 0) !== settles || (writes.get(threadId) ?? 0) !== wrote) return
     if (stored === (seenDraft.get(threadId) ?? '') || stored === '') {
@@ -297,6 +331,7 @@ export async function saveDraft(storage: Storage, threadId: string, text: string
 
 export const EMPTY_CHIPS: Chip[] = []
 export const EMPTY_QUOTES: TerminalQuote[] = []
+export const EMPTY_PICKS: PhonePick[] = []
 
 const aborts = new Map<string, AbortController>()
 

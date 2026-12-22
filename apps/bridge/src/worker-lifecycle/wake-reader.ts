@@ -27,12 +27,13 @@ import {
 import { writeFileAtomic } from '../fsutil.ts'
 import { readSmallFile } from '../small-file.ts'
 import { workerDir } from '../worker/files.ts'
+import { quietWake, WakeNotices } from './wake-notices.ts'
 import type { PostOutcome } from './worker-notices.ts'
 
 const WAKE_MAX_BYTES = 4096
 const STATE_MAX_BYTES = 4096
-/** A notice of record the relay refused is tried again on later ticks, at most this many times in all. */
-export const WAKE_NOTICE_TRIES = 5
+
+export { WAKE_NOTICE_BACKOFF_MS, WAKE_NOTICE_TRIES } from './wake-notices.ts'
 
 export type WakeDropWhy = 'unreadable' | 'not_json' | 'bad_shape' | 'other_thread'
 export type WakeTake = { wake: WakeFileT } | { dropped: WakeDropWhy; fields?: string } | null
@@ -147,18 +148,14 @@ function carriedOut(before: Look, after: Look): boolean {
 }
 const STARTED = ['starting', 'live', 'busy']
 
-/** A notice the relay refused is tried again after these waits (ms), then given up: WAKE_NOTICE_TRIES in all (Fable R2-2). */
-export const WAKE_NOTICE_BACKOFF_MS = [5_000, 30_000, 120_000, 600_000]
 /** At most one refusal line per thread in this time; the rest are audited only (a writer dropping one a tick floods nothing). */
 export const WAKE_REFUSAL_LINE_GAP_MS = 60_000
 
 /** A restart, resume or fresh start held for a session slot: said when it starts, or when the hold is dropped. */
-type Waiting = { action: string; notice: string | undefined; dropped: string }
-type Owed = { thread: string; action: string; text: string; tries: number; at: number }
+type Waiting = { action: string; notice: string | undefined; dropped: string; quiet: boolean }
 
 export class WakeReader {
-  /** Notices of record the relay refused, tried again once their wait is over. */
-  private readonly owed: Owed[] = []
+  private readonly notices: WakeNotices
   private readonly waiting = new Map<string, Waiting>()
   private readonly refusalSaid = new Map<string, number>()
   constructor(
@@ -167,9 +164,11 @@ export class WakeReader {
       audit: (e: string, f?: Record<string, string>) => void
       wallMs: () => number
       /** One line in the thread, the supervisor's own row; undefined: nothing posts (the line is audited unsent). */
-      post: (thread: string, text: string) => Promise<PostOutcome> | undefined
+      post: (thread: string, text: string, quiet: boolean) => Promise<PostOutcome> | undefined
     },
-  ) {}
+  ) {
+    this.notices = new WakeNotices(d)
+  }
 
   /**
    * The thread's wake, if any: decided, carried out by `act` when it may be, and said. `session()`: the thread's session now, if
@@ -179,7 +178,7 @@ export class WakeReader {
    * carried out, the tap first (BSUP-5). One that is dropped does not stop the other.
    */
   async take(threadId: string, session: () => WakeSession, act: (w: WakeFileT) => Promise<void>): Promise<void> {
-    this.retryOwed()
+    this.notices.retry()
     this.settleWaiting(threadId, session())
     await this.takeFile(WORKER_FILES.control, threadId, session, act)
     await this.takeFile(WORKER_FILES.wake, threadId, session, act)
@@ -203,13 +202,14 @@ export class WakeReader {
     if (wake.action === 'command' || wake.action === 'rewind')
       return this.d.audit('wake_dropped', { thread: threadId, why: 'not_sdk' })
     if (wake.action === 'pointer') return act(wake) // always taken, never counted, no line (its staleness is onWake's)
+    const quiet = quietWake(wake)
     const w0 = session()
     const idle = w0?.entry.state !== 'busy' && !w0?.turnWait
     const dec = decideControl(this.d, wake, idle)
     if (!dec) return
     if (!dec.take) {
       this.d.audit(dec.audit, { ...wakeAudit(wake, dec.why) })
-      if (dec.notice) this.sayRefusal(threadId, wake.action, dec.notice)
+      if (dec.notice) this.sayRefusal(threadId, wake.action, dec.notice, quiet)
       return
     }
     const before = look(w0)
@@ -219,13 +219,14 @@ export class WakeReader {
     // fresh, or no longer only the pointer's): said now, and its line of record, the newest control's, when it runs (Fable R2-1,
     // R3-1). A hold the control left as it was (a restart joining a held resume) is no change.
     if (after.held && after.held !== before.held && wake.action !== 'park') {
-      this.waiting.set(threadId, { action: wake.action, notice: dec.notice, dropped: wakeHeldDroppedText(wake.action) })
+      const dropped = wakeHeldDroppedText(wake.action)
+      this.waiting.set(threadId, { action: wake.action, notice: dec.notice, dropped, quiet })
       this.d.audit('wake_held', { thread: threadId, action: wake.action })
-      return this.say(threadId, wake.action, wakeHeldText({ ...wake, action: wake.action }), 1)
+      return this.notices.say(threadId, wake.action, wakeHeldText({ ...wake, action: wake.action }), quiet)
     }
     if (!carriedOut(before, after))
       return this.d.audit('wake_no_effect', { thread: threadId, action: wake.action, state: after.state })
-    if (dec.notice) this.say(threadId, wake.action, dec.notice, 1)
+    if (dec.notice) this.notices.say(threadId, wake.action, dec.notice, quiet)
   }
 
   /**
@@ -239,16 +240,16 @@ export class WakeReader {
     const l = look(w)
     if (STARTED.includes(l.state)) {
       this.waiting.delete(threadId)
-      if (h.notice) this.say(threadId, h.action, h.notice, 1)
+      if (h.notice) this.notices.say(threadId, h.action, h.notice, h.quiet)
     } else if (!l.held) {
       this.waiting.delete(threadId)
       this.d.audit('wake_no_effect', { thread: threadId, action: h.action, state: l.state })
-      if (l.state !== 'failed') this.say(threadId, h.action, h.dropped, 1)
+      if (l.state !== 'failed') this.notices.say(threadId, h.action, h.dropped, h.quiet)
     }
   }
 
   /** A refusal's line: at most one per thread per WAKE_REFUSAL_LINE_GAP_MS; the rest are audited only. */
-  private sayRefusal(thread: string, action: string, text: string): void {
+  private sayRefusal(thread: string, action: string, text: string, quiet: boolean): void {
     const now = this.d.wallMs()
     const last = this.refusalSaid.get(thread)
     if (last !== undefined && now - last >= 0 && now - last < WAKE_REFUSAL_LINE_GAP_MS) {
@@ -256,33 +257,6 @@ export class WakeReader {
       return
     }
     this.refusalSaid.set(thread, now)
-    this.say(thread, action, text, 1)
-  }
-
-  /** Posts one notice; one the relay refused is tried again after its wait, up to WAKE_NOTICE_TRIES; `unknown` is never resent. */
-  private say(thread: string, action: string, text: string, tries: number): void {
-    const p = this.d.post(thread, text)
-    if (!p) {
-      this.d.audit('wake_notice', { thread, action, outcome: 'unsent' })
-      return
-    }
-    const done = (outcome: PostOutcome) => this.posted({ thread, action, text, tries, at: 0 }, outcome)
-    void p.then(done, () => done('failed'))
-  }
-
-  private posted(o: Owed, outcome: PostOutcome): void {
-    this.d.audit('wake_notice', { thread: o.thread, action: o.action, outcome, tries: String(o.tries) })
-    if (outcome !== 'failed' || o.tries >= WAKE_NOTICE_TRIES) return
-    const wait = WAKE_NOTICE_BACKOFF_MS[o.tries - 1] ?? (WAKE_NOTICE_BACKOFF_MS.at(-1) as number)
-    this.owed.push({ ...o, at: this.d.wallMs() + wait })
-  }
-
-  /** Every owed line whose wait is over, whichever thread is being taken (one whose thread has left the list is still said). */
-  private retryOwed(): void {
-    const now = this.d.wallMs()
-    const due = this.owed.filter((o) => o.at <= now)
-    if (!due.length) return
-    this.owed.splice(0, this.owed.length, ...this.owed.filter((o) => o.at > now))
-    for (const o of due) this.say(o.thread, o.action, o.text, o.tries + 1)
+    this.notices.say(thread, action, text, quiet)
   }
 }

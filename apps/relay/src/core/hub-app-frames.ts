@@ -43,7 +43,7 @@ export type AppFramesCtx = {
     frame: Frame,
     raw: Record<string, unknown>,
     strict?: boolean,
-  ): Promise<boolean | FrameRejected>
+  ): Promise<boolean | FrameRejected | 'skipped'>
   history(a: AppConn, frame: Frame & { type: 'history.request' }, raw: Record<string, unknown>): void
   sendCatchup(a: AppConn, since: number): void
 }
@@ -82,6 +82,18 @@ export const appFrames = {
           this.appError(a, 'internal', 'The relay could not save that. Nothing changed; try again.', frame.id)
           return
         }
+        if (handled === 'skipped') {
+          // The item had moved on (another device finished it): the handler already told this socket where it stands. Nothing
+          // is stored or sent to the other devices, which hold the newer state; the id is remembered so a resend is acked alike.
+          const seq = store.maxSeq()
+          try {
+            store.remember(`of:${frame.id}`, seq)
+          } catch (e) {
+            this.d.log.error({ err: errName(e), type: frame.type }, 'inbox frame not remembered')
+          }
+          this.sendApp(a, mkFrame(this.d.clock, 'ack', { ref: frame.id, seq }))
+          return
+        }
         let stamped: StoredFrame
         try {
           stamped = store.db.transaction((): StoredFrame => {
@@ -116,6 +128,11 @@ export const appFrames = {
       case 'thread.unread': {
         // The read mark only rises, so this is the one frame that lowers it (store.markUnread). EVERY device, the sender
         // included, gets the relay's answer: the sender cannot work out the new mark or count by itself.
+        // A deleted thread (a device that has not heard yet) is on no list to clear it from: the answer is that it is read.
+        if (store.deleted.has(frame.thread_id))
+          return this.fanOut(
+            mkFrame(this.d.clock, 'thread.read', { thread_id: frame.thread_id, up_to_seq: store.maxSeq() }),
+          )
         const r = store.markUnread(frame.thread_id)
         return this.fanOut(
           mkFrame(this.d.clock, 'thread.unread', {
@@ -125,6 +142,8 @@ export const appFrames = {
           }),
         )
       }
+      case 'thread.done':
+        return this.chatCtx.clearNeedsYou(frame.thread_id, frame.since)
       case 'catchup.request':
         return this.sendCatchup(a, frame.since_seq)
       case 'history.request':

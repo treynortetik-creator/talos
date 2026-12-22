@@ -3,6 +3,8 @@
 // re-runs it once the thread has painted uncovered (a reply that came while the scene was up is read then, not before).
 // Small and in the main bundle: Timeline imports it, the scene's own code sets it.
 
+import { restartWaits } from '../../../lib/pressArm.ts'
+
 let covered: string | null = null
 const listeners = new Set<(thread: string) => void>()
 
@@ -16,6 +18,8 @@ export const coveredThread = (): string | null => covered
 export function setCovered(threadId: string | null): void {
   const was = covered
   covered = threadId
+  // the layer lets taps through, so no button can tell that it was covered: the second tap of a double tap must not answer a card
+  if (threadId === null) restartWaits()
   if (threadId === null && was !== null) for (const l of [...listeners]) l(was)
 }
 

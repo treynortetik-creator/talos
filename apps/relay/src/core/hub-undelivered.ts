@@ -9,6 +9,7 @@ import type { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { BridgeFeatures, problemHeld } from './features.ts'
 import type { Hub, HubDeps } from './hub.ts'
 import { errName } from './hub-helpers.ts'
+import { forgetTook } from './push-took.ts'
 import type { StoredFrame } from './store.ts'
 import { DAY_MS, mkFrame } from './util.ts'
 
@@ -281,12 +282,13 @@ export const undeliveredFrames = {
     store.setState(DEAD_MAC_TRIES_KEY, String(tries + 1))
     store.setState(DEAD_MAC_NEXT_KEY, String(now + deadMacBackoffMs(tries + 1)))
     warnInFlight.add(store)
+    if (tries === 0) forgetTook(store, 'messages_waiting')
     const gaveUp = () => {
       if (tries + 1 >= DEAD_MAC_MAX_TRIES)
         this.d.log.warn({ tries: tries + 1 }, 'dead-mac warning: gave up after the last try')
     }
     this.d.push
-      .notify({ template: 'messages_waiting' })
+      .notify({ template: 'messages_waiting' }, { events: ['messages_waiting'] })
       .then((res) => {
         if (!needsYouRefused(res)) store.setState('dead_mac_warned', '1')
         else gaveUp()

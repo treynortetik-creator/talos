@@ -387,7 +387,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'In the form, Runs in says who does the job. [[With my live agent]] hands it to your running agent, so the agent has to be running. [[In the background (no agent needed)]] runs it without your agent and with no one watching, so use it only for jobs you trust. A computer that cannot run background jobs yet offers only [[In a Talos thread]].',
+        text: 'In the form, Runs in says who does the job. [[With my live agent]] hands it to your running agent, so the agent has to be running. [[In the background (no agent needed)]] runs it without your agent and with no one watching, so use it only for jobs you trust.',
       },
       {
         kind: 'p',
@@ -399,7 +399,7 @@ export const HELP_SECTIONS: Section[] = [
       },
       {
         kind: 'p',
-        text: 'If your agent says Talos does not manage this scheduler yet, the scheduler on your computer was set up before Talos took it over, so Talos refuses to change its jobs. The message names the step to take on that computer, outside the app. A Windows PC cannot take it over yet.',
+        text: 'If your agent says Talos does not manage this scheduler yet, the scheduler on your computer was set up before Talos took it over, so Talos refuses to change its jobs. The message names the step to take on that computer, outside the app.',
       },
     ],
   },

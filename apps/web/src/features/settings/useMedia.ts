@@ -12,6 +12,8 @@ export function useMediaQuery(query: string): boolean {
     const mq = window.matchMedia(query)
     const on = () => setMatch(mq.matches)
     on()
+    // A bare stand-in for matchMedia (tests, odd webviews) may have no listener methods: read it once and leave it
+    if (typeof mq.addEventListener !== 'function') return
     mq.addEventListener('change', on)
     return () => mq.removeEventListener('change', on)
   }, [query])

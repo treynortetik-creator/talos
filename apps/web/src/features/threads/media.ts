@@ -37,7 +37,11 @@ export const AUTO_REHYDRATE_MAX_BYTES = 5 * 1024 * 1024
  * The Mac (or the relay: it is offline) refused a `media.fetch` for this file. The socket client re-emits the `error` frame
  * with the `media_id` of the ask, so the chip fails now instead of after its timeout. Does nothing on a client without it.
  */
-function onMediaFetchFailed(client: TalosClient, mediaId: string, cb: (removed: boolean) => void): () => void {
+export function onMediaFetchFailed(
+  client: TalosClient,
+  mediaId: string,
+  cb: (removed: boolean, code: string) => void,
+): () => void {
   return client.onFrame('error', (f) => {
     if ((f as { media_id?: unknown }).media_id !== mediaId) return
     // removed under the owner's storage setting: remembered with its day count, and said as that, not as a failure
@@ -46,7 +50,7 @@ function onMediaFetchFailed(client: TalosClient, mediaId: string, cb: (removed: 
       const days = /after (\d+) days/.exec(String((f as { message?: unknown }).message ?? ''))?.[1]
       removedAfter.set(mediaId, days ? Number(days) : null)
     }
-    cb(removed)
+    cb(removed, f.code)
   })
 }
 
@@ -59,11 +63,43 @@ function askMac(client: unknown, mediaId: string): void {
   if (client && typeof client === 'object' && 'fetchMedia' in client) (client as SocketClient).fetchMedia(mediaId)
 }
 
+/** How long one question to the relay may take, and the pause before asking again when it gave no answer. */
+export const RELAY_CHECK_MS = 5_000
+
+/** Whether the relay still holds a file. `undefined`: it did not say (no network, no answer in time, a server error). */
+async function relayHolds(mediaId: string, signal: AbortSignal): Promise<boolean | undefined> {
+  const ac = new AbortController()
+  const stop = () => ac.abort()
+  signal.addEventListener('abort', stop)
+  const timer = setTimeout(stop, RELAY_CHECK_MS)
+  try {
+    const res = await fetch(bust(mediaUrl(mediaId)), {
+      method: 'HEAD',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: ac.signal,
+    })
+    if (res.ok) return true
+    return res.status === 410 || res.status === 404 ? false : undefined
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', stop)
+  }
+}
+
+type MediaSrcState = 'ok' | 'fetching' | 'failed' | 'removed' | 'unopened'
+
 /**
- * Media older than the relay buffer is rehydrated from the Mac: on a load error we send `media.fetch` and retry when
- * `media.ready` arrives (spec 3.4). `state` is `fetching` while we wait and `failed` if the Mac does not answer in time or
- * the file still does not load after it was sent. `retry` goes back to the relay first (it may still hold the bytes after a
- * network blip) and only then asks the Mac again.
+ * Loads a file from the relay, and from the Mac once the relay dropped it. A load error says nothing about why, so the relay
+ * is asked, and only its answer decides:
+ * - it dropped the file (410, or 404 once the row is gone too): `media.fetch`, `fetching`, and a new load on `media.ready`
+ *   (spec 3.4). `failed` if the Mac does not answer in time, refuses, or the relay has no file after the Mac sent it.
+ * - it holds the file: load once more (the first load may have hit a blip). A second error is `unopened`: this browser cannot
+ *   draw it (a HEIC, a damaged image), and another upload would not help, so the Mac is not asked.
+ * - no answer: `unopened`, and the relay is asked again until it answers, so the file comes back when the network does.
+ * `retry` starts over from the relay.
  */
 export function useMediaSrc(
   att: AttachmentRefT,
@@ -73,22 +109,30 @@ export function useMediaSrc(
   onError: () => void
   onLoad: () => void
   failed: boolean
-  state: 'ok' | 'fetching' | 'failed' | 'removed'
+  state: MediaSrcState
   retry: () => void
 } {
   const client = useTalosClient()
   const [gen, setGen] = useState(0)
-  const [state, setState] = useState<'ok' | 'fetching' | 'failed' | 'removed'>(() =>
-    removedAfter.has(att.media_id) ? 'removed' : 'ok',
-  )
+  const [state, setState] = useState<MediaSrcState>(() => (removedAfter.has(att.media_id) ? 'removed' : 'ok'))
   const loaded = useRef(false)
   const asked = useRef(false)
   const sentBack = useRef(false)
+  const reloaded = useRef(false)
+  /** The question to the relay that is out, for the current URL. A new URL or a good load aborts it. */
+  const check = useRef<AbortController | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const clear = useCallback(() => {
     clearTimeout(timer.current)
     timer.current = undefined
+    check.current?.abort()
+    check.current = undefined
   }, [])
+  const load = useCallback(() => {
+    clear()
+    setState('ok')
+    setGen((b) => b + 1)
+  }, [clear])
   const ask = useCallback(() => {
     clear()
     asked.current = true
@@ -99,10 +143,8 @@ export function useMediaSrc(
   useEffect(() => {
     const off = client.onFrame('media.ready', (f) => {
       if (f.media_id !== att.media_id || loaded.current) return
-      clear()
       sentBack.current = true
-      setState('ok')
-      setGen((b) => b + 1)
+      load()
     })
     const offFail = onMediaFetchFailed(client, att.media_id, (removed) => {
       if (!asked.current || loaded.current) return
@@ -114,16 +156,29 @@ export function useMediaSrc(
       offFail()
       clear()
     }
-  }, [client, att.media_id, clear])
+  }, [client, att.media_id, clear, load])
   const onError = useCallback(() => {
-    // A load error after the Mac already sent the file again is a real failure, not another round of asking.
-    if (sentBack.current) {
-      clear()
-      setState('failed')
-      return
-    }
-    if (!asked.current) ask()
-  }, [ask, clear])
+    if (check.current || (asked.current && !sentBack.current)) return // already finding out, or waiting for the Mac
+    const ac = new AbortController()
+    check.current = ac
+    void (async () => {
+      let holds = await relayHolds(att.media_id, ac.signal)
+      const answered = holds !== undefined
+      while (holds === undefined && !ac.signal.aborted) {
+        setState('unopened')
+        await new Promise((r) => setTimeout(r, RELAY_CHECK_MS))
+        if (!ac.signal.aborted) holds = await relayHolds(att.media_id, ac.signal)
+      }
+      if (ac.signal.aborted) return
+      check.current = undefined
+      if (holds) {
+        if (answered && reloaded.current) return setState('unopened')
+        reloaded.current = true
+        load()
+      } else if (sentBack.current) setState('failed')
+      else ask()
+    })()
+  }, [ask, load, att.media_id])
   const onLoad = useCallback(() => {
     // A manual GET may recover before an earlier request to the Mac finishes.
     loaded.current = true
@@ -134,10 +189,9 @@ export function useMediaSrc(
     loaded.current = false
     asked.current = false
     sentBack.current = false
-    clear()
-    setState('ok') // load from the relay again; only a real load error asks the Mac
-    setGen((b) => b + 1)
-  }, [clear])
+    reloaded.current = false
+    load()
+  }, [load])
   return { src: bust(mediaUrl(att.media_id), gen), onError, onLoad, failed: state !== 'ok', state, retry }
 }
 

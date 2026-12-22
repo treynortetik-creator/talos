@@ -1,8 +1,9 @@
 // The waiting part of a sign-in card: Claude's sign-in link, one box for the code Claude shows, and Send (protocol signin-card.ts).
 // The code goes into the card's signed edit and nowhere else.
+
 import { cleanSignInCode, SIGNIN_CODE_MAX } from '@talos-app/protocol'
 import { useState } from 'react'
-import { Button } from '../../ui/index.ts'
+import { AnswerButton } from '../../ui/AnswerButton.tsx'
 
 export function SignInFields({
   url,
@@ -62,9 +63,9 @@ export function SignInFields({
             A code is one piece with no spaces. Copy it again.
           </p>
         ) : null}
-        <Button type="submit" disabled={busy || code === null}>
+        <AnswerButton type="submit" disabled={busy || code === null}>
           Send
-        </Button>
+        </AnswerButton>
       </form>
     </>
   )

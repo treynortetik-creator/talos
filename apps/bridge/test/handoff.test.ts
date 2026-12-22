@@ -983,6 +983,30 @@ describe('a database no ledger has migrated yet (no from_main column)', () => {
 })
 
 describe('a linked TASK nobody picks up', () => {
+  /** The task waits for that thread's lead. Its row in the thread shows earlier, while the row is still being sent. */
+  const waitsForLead = (hub: Harness, id: string) =>
+    hub.bridge.ctx.store.db.query('SELECT 1 FROM worker_routes WHERE thread_id = ?').all(id).length === 1
+
+  /** Holds the send of the task's row in Garden until `release`: the row shows, the task is not routed yet. */
+  function holdTaskRow(hub: Harness) {
+    const transport = hub.bridge.ctx.transport
+    const send = transport.sendDurable.bind(transport)
+    let release: () => void = () => {}
+    const open = new Promise<void>((res) => {
+      release = res
+    })
+    transport.sendDurable = async (...args) => {
+      const frame = args[0]
+      if (frame.type === 'reply' && frame.message.thread_id === 'garden' && frame.message.handoff?.type === 'TASK')
+        await open
+      return send(...args)
+    }
+    return () => {
+      release()
+      transport.sendDurable = send
+    }
+  }
+
   test(
     'is reported back to the sending thread, not to main',
     async () => {
@@ -996,7 +1020,7 @@ describe('a linked TASK nobody picks up', () => {
       })
       expect(r.isError, text(r)).toBeFalsy()
       tick(hub)
-      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      await waitFor(() => waitsForLead(hub, 'garden'))
       hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
       tick(hub)
       await waitFor(() => rows(hub, 'trip').some((x) => /Garden lead didn't pick up your task/.test(x)))
@@ -1010,12 +1034,12 @@ describe('a linked TASK nobody picks up', () => {
     HARNESS_START_MS + t(30_000),
   )
 
-  // skip: QUARANTINED 2026-12-21, timed out in the 0.1.42 release run on da9392d; FOLLOWUPS Q-HLT2, issue #2117, fixer Lemnos
-  test.skip(
+  test(
     'the target going back to shared: the sending thread is told, not main',
     async () => {
       const hub = await desk('live', {}, { trip: 'garden' })
       writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
+      const release = holdTaskRow(hub)
       const r = await say(worker as Bridge, {
         thread_id: 'trip',
         to_thread_id: 'garden',
@@ -1024,13 +1048,55 @@ describe('a linked TASK nobody picks up', () => {
       })
       expect(r.isError, text(r)).toBeFalsy()
       tick(hub)
-      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      try {
+        await waitFor(() => handoffRows(hub, 'garden').length === 1)
+        expect(waitsForLead(hub, 'garden')).toBe(false) // the row alone does not mean the task is waiting for Garden's lead (#2117)
+      } finally {
+        release()
+      }
+      await waitFor(() => waitsForLead(hub, 'garden'))
       setSession(hub, 'garden', 'shared')
       tick(hub)
       await waitFor(() => rows(hub, 'trip').some((x) => /Garden .*didn't pick up your task/.test(x)))
       const inbox = JSON.parse(text(await (worker as Bridge).callTool('read_inbound', {})))
       expect(JSON.stringify(inbox.messages)).toContain("didn't pick up your task")
       expect(hub.notes.some((n) => /came back unanswered/.test(n.content))).toBe(false)
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
+  test(
+    'the target going back to shared while the task is still being posted: main, which answers it now, gets the task once',
+    async () => {
+      const hub = await desk('live', {}, { trip: 'garden' })
+      writeWorkers(hub.home, 'live', pgidOf(process.pid) as number, ['trip'])
+      const release = holdTaskRow(hub)
+      const r = await say(worker as Bridge, {
+        thread_id: 'trip',
+        to_thread_id: 'garden',
+        type: 'TASK',
+        text: 'Water the tomatoes.',
+      })
+      expect(r.isError, text(r)).toBeFalsy()
+      tick(hub)
+      const tasks = () =>
+        hub.notes.filter((n) => n.meta.kind === 'handoff' && n.content.includes('Water the tomatoes.'))
+      try {
+        await waitFor(() => handoffRows(hub, 'garden').length === 1)
+        setSession(hub, 'garden', 'shared')
+        tick(hub)
+      } finally {
+        release()
+      }
+      await waitFor(() => tasks().length === 1)
+      await router(hub).deliverHandoffs()
+      tick(hub)
+      await router(hub).deliverHandoffs()
+      expect(tasks()).toHaveLength(1)
+      expect(tasks()[0]?.meta).toMatchObject({ thread_id: 'garden', trust: 'agent', handoff_from: 'thread' })
+      expect(waitsForLead(hub, 'garden')).toBe(false)
+      // it did not come back, so nobody is told that it did
+      expect(rows(hub, 'trip').some((x) => /didn't pick up your task/.test(x))).toBe(false)
     },
     HARNESS_START_MS + t(30_000),
   )
@@ -1048,7 +1114,7 @@ describe('a linked TASK nobody picks up', () => {
       })
       expect(r.isError, text(r)).toBeFalsy()
       tick(hub)
-      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      await waitFor(() => waitsForLead(hub, 'garden'))
       hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
       // hold the note's send: the route is added before the send, so it is there while the send is held
       const transport = hub.bridge.ctx.transport
@@ -1101,7 +1167,7 @@ describe('a linked TASK nobody picks up', () => {
     })
     expect(r.isError, text(r)).toBeFalsy()
     tick(hub)
-    await waitFor(() => handoffRows(hub, 'garden').length === 1)
+    await waitFor(() => waitsForLead(hub, 'garden'))
     hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
     const transport = hub.bridge.ctx.transport
     const send = transport.sendDurable.bind(transport)
@@ -1180,7 +1246,7 @@ describe('a linked TASK nobody picks up', () => {
       })
       expect(r.isError, text(r)).toBeFalsy()
       tick(hub)
-      await waitFor(() => handoffRows(hub, 'garden').length === 1)
+      await waitFor(() => waitsForLead(hub, 'garden'))
       hub.bridge.ctx.store.db.query('UPDATE worker_routes SET woke_at = woke_at - ?').run(16 * MIN)
       tick(hub)
       await waitFor(() => hub.notes.some((n) => /Garden lead didn't pick up your task/.test(n.content)))

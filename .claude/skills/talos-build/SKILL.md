@@ -3,7 +3,7 @@
 name: talos-build
 description: The shared rules for building, reviewing and landing changes to this repository (Talos), on any machine. Use for every Talos build, fix, test run, review or landing - before writing code, before running a suite or a time-limited command, and before any push, handoff or worktree removal. A builder brief can say "load talos-build" instead of pasting these rules.
 disable-model-invocation: true
-version: 1.4.0
+version: 1.5.0
 ---
 
 # talos-build: how every builder works in this repo
@@ -41,9 +41,17 @@ Words used below: **the lead** is the machine (or session) that lands other mach
 - **No new CI or tooling projects** unless they pay off in something the owner can see.
 - Read `AGENTS.md` (the project guide) once per session. Its size, safety and testing rules apply here too.
 
-## 2. Tests first
+## 2. Prove the fix, keep few tests
 
-- Write the test before the fix. A test must fail when the code breaks; a fake must refuse what the real thing refuses.
+- Prove every fix: show it failing before and passing after. That proof can be a throwaway test or a command; put it in the
+  report.
+- Keep a test only if it guards one of these: a bug the owner reported, lost data or messages, sign-in or pairing, approvals,
+  private data, or a feature that would otherwise have no test at all.
+- Before you keep one, search for a test that already fails on the same fault. If there is one, add a row to it or keep nothing.
+- Never keep a test of wording, colours, spacing, log lines, or the messages of our own tools.
+- At most one kept test per fault. More cases of one rule are rows in a table.
+- A review finding is proven the same way. It does not earn a kept test by itself.
+- A kept test must fail when the code breaks; a fake must refuse what the real thing refuses.
 - **A test that answers a review finding is shown red first:** break the code on purpose, watch that test fail, restore the
   code, watch it pass. Say in the report that you did.
 - **Fixtures for terminal pane parsing are byte copies of real captures**, never hand-typed approximations.
@@ -61,7 +69,7 @@ Words used below: **the lead** is the machine (or session) that lands other mach
 
 ### The failure classes
 
-Test only the classes your change touches. The classes (ten, plus Trust and Environment), what to test for each and what
+Check only the classes your change touches. The classes (ten, plus Trust and Environment), what to test for each and what
 enforces each are in [`CODING_STANDARDS.md`](../../../CODING_STANDARDS.md), the one home of that text. Read it once per
 session.
 
@@ -199,6 +207,7 @@ newest copy.
 
 ## Changelog
 
+- 1.5.0: section 2: every fix is proven, but a test is kept only for the harms `docs/TESTING.md` names.
 - 1.4.0: section 4: T3 Code (MIT) files may be taken or ported with T3's wording, a one-line header and a notices row.
 - 1.3.2: the failure classes moved to `CODING_STANDARDS.md`; section 2 points there.
 - 1.3.1: the test leak guard (a test file that leaves cwd, env, the clock or timers changed fails, naming it).

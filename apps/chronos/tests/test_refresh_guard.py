@@ -219,7 +219,7 @@ class RefreshInstaller(unittest.TestCase):
         self.home = Path(self.e.tmp) / "user"
         self.src = Path(self.e.tmp) / "checkout"
         self.live = self.home / ".local/share/chronos"
-        for name in ("bin", "lib", "ui", "hooks", "examples", "systemd"):
+        for name in ("bin", "lib", "ui", "hooks", "examples"):
             shutil.copytree(Path(ROOT) / name, self.src / name, ignore=shutil.ignore_patterns("__pycache__"))
             shutil.copytree(self.src / name, self.live / name)
         shutil.copy2(Path(ROOT) / "refresh-live.sh", self.src)
@@ -229,9 +229,9 @@ class RefreshInstaller(unittest.TestCase):
         talos.mkdir(parents=True)
         (talos / "chronos-dir").write_text(str(self.src))
         self.log = talos / "chronos-refresh.log"
-        units = self.config / "systemd/user"
-        units.mkdir(parents=True)
-        (units / "chronos-tick.service").write_text(f"ExecStart=/bin/bash {self.live}/bin/chronos-tick.sh\n")
+        agents = self.home / "Library/LaunchAgents"
+        agents.mkdir(parents=True)
+        (agents / "io.github.chronos.tick.plist").write_text(f"<string>{self.live}/bin/chronos-tick.sh</string>\n")
 
     def refresh(self, installer):
         (self.src / "install.sh").write_text(
@@ -241,8 +241,8 @@ class RefreshInstaller(unittest.TestCase):
         )
         env = self.e.env(
             HOME=str(self.home), XDG_CONFIG_HOME=str(self.config), CH_HOME=self.e.cfg["home_dir"],
-            CHRONOS_REFRESH_OS="Linux", CHRONOS_SYSTEMD_DIR=str(self.config / "systemd/user"),
-            CHRONOS_SYSTEMCTL="true", CHRONOS_REFRESH_INSTALL_DEADLINE_S="1",
+            CHRONOS_LAUNCHAGENTS_DIR=str(self.home / "Library/LaunchAgents"),
+            CHRONOS_LAUNCHCTL="true", CHRONOS_REFRESH_INSTALL_DEADLINE_S="1",
         )
         p = subprocess.Popen(
             ["/bin/bash", str(self.src / "refresh-live.sh")], env=env, start_new_session=True,
@@ -317,7 +317,7 @@ class RefreshInstaller(unittest.TestCase):
             shutil.copy2(Path(ROOT) / name, self.src)
         shutil.copytree(Path(ROOT) / "launchd", self.src / "launchd")
         agents = self.home / "Library/LaunchAgents"
-        agents.mkdir(parents=True)
+        agents.mkdir(parents=True, exist_ok=True)
         tick = agents / "io.github.chronos.tick.plist"
         old_plist = f"old plist with {self.live}/bin/chronos-tick.sh\n"
         tick.write_text(old_plist)
@@ -352,7 +352,7 @@ esac
             stub.chmod(0o755)
         env = self.e.env(
             HOME=str(self.home), XDG_CONFIG_HOME=str(self.config), PATH=f"{stubs}:/usr/bin:/bin",
-            CHRONOS_PYTHON=sys.executable, CHRONOS_REFRESH_OS="Darwin",
+            CHRONOS_PYTHON=sys.executable,
             CHRONOS_LAUNCHCTL=str(stubs / "launchctl"), CHRONOS_LAUNCHAGENTS_DIR=str(agents),
             CHRONOS_REFRESH_INSTALL_DEADLINE_S="60" if interrupt else "3",
         )
@@ -368,7 +368,7 @@ esac
         )
         group = None
         try:
-            start_limit = time.monotonic() + 10
+            start_limit = time.monotonic() + 60  # only the setup before the hang: a busy Mac takes over 10 s
             while not (ready.exists() and ready.stat().st_size):
                 self.assertIsNone(p.poll(), "refresh exited before bootstrap hung")
                 self.assertLess(time.monotonic(), start_limit, "bootstrap did not hang")

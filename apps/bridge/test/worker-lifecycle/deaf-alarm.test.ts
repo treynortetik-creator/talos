@@ -80,7 +80,7 @@ const entry = (x: X) =>
 const deafPath = (x: X) => join(x.home, DEAF_THREADS_FILE)
 const deafFile = (x: X) => DeafThreadsFile.parse(JSON.parse(readFileSync(deafPath(x), 'utf8')))
 const DEAF_LINE =
-  'The "Trip" thread has something on its screen Talos doesn\'t recognise, so Talos can\'t send it messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card.'
+  'The "Trip" thread has something on its screen Talos doesn\'t recognise, so Talos can\'t send it messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread\'s settings, under "Its own agent". If it stays that way, your messages wait for it. You can have Main take them from the card.'
 
 describe('the deaf-thread alarm, fed by the key guard', () => {
   it('a pointer refused for a deaf reason: one line, needs_you, the file, the router falls back; then typing works: all undone, one back line', async () => {
@@ -493,7 +493,7 @@ describe('the owner’s alert at Needs you', () => {
   it('says how long in the Mac’s words: under a minute, 1 minute, 7 minutes', () => {
     const head = 'Needs you: Talos has not been able to send anything to the "Trip" thread for '
     const tail =
-      ', because its screen shows something Talos does not recognise. Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card.'
+      ', because its screen shows something Talos does not recognise. Restarting that thread usually fixes this and keeps the conversation. Restart is in that thread\'s settings, under "Its own agent". Until it clears, scheduled runs go to Main and your messages to that thread are offered to Main from a card.'
     expect(lines.deafAlert('Trip', 'trip', 45)).toBe(`${head}under a minute${tail}`)
     expect(lines.deafAlert('Trip', 'trip', 60)).toBe(`${head}1 minute${tail}`)
     expect(lines.deafAlert('Trip', 'trip', 119)).toBe(`${head}1 minute${tail}`)

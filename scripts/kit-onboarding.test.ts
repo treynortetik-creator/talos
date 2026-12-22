@@ -1,6 +1,6 @@
 // The setup interview is an optional, latched offer: the session-start hook prints it from .agent-state/onboarding.json.
 // The shell test kit/scripts/test-onboarding.sh covers the flow (resume, decline, replay). This file covers what the hook
-// does with a hostile or missing file, the weekly re-offer, and what the hook costs. Fictional data only.
+// does with a hostile or missing file, the one re-offer after a week, and what the hook costs. Fictional data only.
 // gate-reads: kit/hooks/session-start.py kit/hooks/_talos_session.py kit/CLAUDE.md kit/.claude/skills/talos-interview/SKILL.md kit/SETUP-INTERVIEW.md
 // gate-reads: packages/protocol/src/settings-table.ts
 import { spawnSync } from 'node:child_process'
@@ -123,10 +123,12 @@ describe('setup offer in the session-start hook', () => {
     expect(hook(a, {}, 'resume').resumed).toBe(false)
   })
 
-  it('re-offers a week-old `later` on source resume, once a week', () => {
+  it('re-offers a week-old `later` on source resume, and only once', () => {
     const a = agentDir()
     put(a, JSON.stringify({ state: 'later', wave: 1, at: ago(8) }))
     expect(hook(a, {}, 'resume').offered).toBe(true)
+    expect(hook(a, {}, 'resume').offered).toBe(false)
+    put(a, JSON.stringify({ ...saved(a), at: ago(8) }))
     expect(hook(a, {}, 'resume').offered).toBe(false)
   })
 

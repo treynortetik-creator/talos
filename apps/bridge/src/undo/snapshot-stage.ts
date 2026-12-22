@@ -13,6 +13,7 @@ import { lstat, mkdir, open, readlink, realpath, rename, unlink } from 'node:fs/
 import { join, resolve } from 'node:path'
 import { createDeflate } from 'node:zlib'
 import type { AsyncRunResult } from '../run-command.ts'
+import { isSameOneNameFile } from '../safe-open.ts'
 import { fsPath } from './names.ts'
 
 export type StageOpts = {
@@ -238,11 +239,13 @@ async function readOnce(
   store?: string,
 ): Promise<Read> {
   const full = join(o.root, rel)
+  let doubted = false // a try read nothing because the file changed: should the name then go, it is still named
+  const gone = (): Read => (doubted ? { t: 'linked' } : { t: 'gone' })
   for (let attempt = 0; attempt < 3; attempt++) {
     if (o.signal?.aborted) throw new Error('stopped')
-    if (!(await parentsAreFolders(o.root, rel))) return { t: 'gone' }
+    if (!(await parentsAreFolders(o.root, rel))) return gone()
     const st = await lstat(fsPath(full), { bigint: true }).catch(() => undefined)
-    if (!st || st.isDirectory()) return { t: 'gone' }
+    if (!st || st.isDirectory()) return gone()
     if (st.isSymbolicLink()) {
       const bytes = await readlink(fsPath(full), { encoding: 'buffer' }).catch(() => undefined)
       if (!bytes) continue // swapped while looked at: look again
@@ -258,6 +261,10 @@ async function readOnce(
     }
     if (!st.isFile() || !o.typeOf(st, was)) return { t: 'other' } // a socket or a pipe: git stores none
     await o.beforeRead?.(rel)
+    // looked at again right before the open (isSameOneNameFile): more than one name is left out at once
+    const look = await lstat(fsPath(full), { bigint: true }).catch(() => undefined)
+    if (!look) continue
+    if (look.isFile() && look.nlink !== 1n) return { t: 'linked' }
     const { fh, checkFd } = await openNoLinks(join(o.realRoot, rel), o.seams) // a link, or gone: look again
     if (!fh) continue
     try {
@@ -270,9 +277,13 @@ async function readOnce(
         const base = o.realRoot.endsWith('/') ? o.realRoot : `${o.realRoot}/`
         if (!where.startsWith(base)) continue
       }
-      // A second name (st_nlink > 1 on the descriptor itself) may be a file the turn is not allowed to read, linked into its
-      // folder (#2111). Nothing is read from it, so its bytes are never stored: the file is left out of the point.
-      if (fst.nlink > 1n) return { t: 'linked' }
+      // A second name may make this a file the turn is not allowed to read, linked into its folder (#2111, #2118). Nothing is
+      // read from it, so its bytes are never stored: the file is left out of the point.
+      if (fst.nlink !== 1n) return { t: 'linked' }
+      if (!isSameOneNameFile(look, fst)) {
+        doubted = true
+        continue
+      }
       const w = store ? await looseWriter(store, o.algo, Number(fst.size)) : undefined
       const h = store ? undefined : createHash(o.algo).update(`blob ${fst.size}\0`)
       let n = 0n
@@ -307,7 +318,8 @@ async function readOnce(
       await fh.close()
     }
   }
-  // never opened as the file looked at, inside the root, in three tries (a turn swapping names): left out, never read
+  // never opened as the file looked at, unchanged and inside the root, in three tries (a turn swapping names, or a file
+  // written all the time): left out and named, never read
   return { t: 'linked' }
 }
 

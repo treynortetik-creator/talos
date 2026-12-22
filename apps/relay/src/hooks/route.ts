@@ -1,8 +1,9 @@
 // Stores kept events and routes them (spec 7.1 step 7-8): inbox.item to apps, a timeline Message for non-inbox threads,
 // hook.event to the bridge, one push per batch for Priority items. During the quiet window events are collected only.
 
-import type { NormalizedEventT } from '@talos-app/protocol'
+import type { NormalizedEventT, PushIntent } from '@talos-app/protocol'
 import { isQuiet, newId, newUlid } from '@talos-app/protocol'
+import { threadHolds } from '../core/thread-rule.ts'
 import { openEvent, sealEvent } from './event-seal.ts'
 import { itemOf } from './inbox.ts'
 import type { EventRow, HooksRuntime } from './types.ts'
@@ -89,7 +90,8 @@ const delivering = new WeakMap<HooksRuntime, Promise<unknown>>()
  * tick) tries it again; a row that fails is skipped, not waited for, and nothing that was confirmed to a sender is lost.
  * The apps' copy is stored once per event whatever fails after it (a seen id is written with the frame), and the Mac's
  * copy keeps its frame id, so a retry is the same frame.
- * Returns the thread to push for (one push per pass, only for Priority events that went out live).
+ * Returns the thread to push for: one push per pass, for the first Priority event that went out live and whose thread's
+ * setting lets the push through (a muted thread must not use up the one push the next thread would get).
  */
 export function deliverPending(rt: HooksRuntime): Promise<{ pushThread: string | null }> {
   const run = Promise.resolve(delivering.get(rt))
@@ -178,7 +180,7 @@ async function deliverPass(rt: HooksRuntime): Promise<{ pushThread: string | nul
         }
         db.prepare('update hooks_events set sent_at = ? where event_id = ?').run(rt.now(), r.event_id)
         // Delivered means the Mac ACKED it (index.ts marks it then), not that we wrote it to a socket that may be dead.
-        if (!pushThread && PUSH_PRIORITIES.has(r.priority)) pushThread = r.thread
+        if (!pushThread && ringsByDay(rt, r)) pushThread = r.thread
       }
     } catch (err) {
       log.warn(
@@ -206,7 +208,16 @@ export async function routeEvents(
 
 /** INFERENCE / protocol request: there is no inbox template yet; `reply` reads "New reply in <thread>". */
 export async function notifyNewItems(rt: HooksRuntime, thread: string): Promise<void> {
-  await rt.services.push.notify({ template: 'reply', thread_id: thread })
+  await rt.services.push.notify(newItemsPush(thread))
+}
+
+const newItemsPush = (thread: string): PushIntent => ({ template: 'reply', thread_id: thread })
+
+/** Would this event ring by day? Its priority earns a push and its thread's setting lets that push through. */
+export function ringsByDay(rt: HooksRuntime, row: Pick<EventRow, 'priority' | 'thread'>): boolean {
+  if (!PUSH_PRIORITIES.has(row.priority)) return false
+  const cfg = rt.services.agentConfig()
+  return !cfg || threadHolds(newItemsPush(row.thread), cfg) === null
 }
 
 /**

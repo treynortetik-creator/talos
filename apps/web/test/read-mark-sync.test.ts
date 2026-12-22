@@ -348,3 +348,70 @@ describe('read marks made offline, against what the next `ready` says', () => {
     expect(rig.sent('hello').at(-1)?.last_seq).toBe(7)
   })
 })
+
+describe('Mark done on a thread the agent marked needs_you', () => {
+  const mark = (since: string, state = 'needs_you') => ({ thread_id: 'general', state, since })
+  const FIRST = '2026-10-28T15:00:00.000Z'
+  const SECOND = '2026-10-28T15:05:00.000Z'
+  let rig = scriptedSockets()
+  let c2: SocketClient
+  let online = true
+  const stateNow = () => c2.store.getState().statuses.general?.state
+  const doneSent = () => rig.sent('thread.done').map((f) => [f.thread_id, f.since])
+
+  beforeEach(async () => {
+    rig = scriptedSockets({ statuses: [mark(FIRST)] })
+    online = true
+    c2 = createSocketClient({
+      storage: createMemoryStorage(),
+      wsUrl: 'ws://scripted.invalid/ws',
+      WebSocketImpl: rig.Impl,
+      backoff: { baseMs: 5, maxMs: 10 },
+      isOnline: () => online,
+    })
+    await c2.ensureDevice()
+    await c2.start({ pinned: true })
+    await waitFor(() => c2.store.getState().connection === 'online', 4000, 'online')
+    expect(stateNow()).toBe('needs_you')
+  })
+  afterEach(() => c2.close())
+
+  async function awayAndBack(next: Record<string, unknown>, whileDown: () => void) {
+    online = false
+    rig.drop()
+    await waitFor(() => c2.store.getState().connection !== 'online', 2000, 'down')
+    whileDown()
+    rig.script = next
+    online = true
+    c2.reconnect()
+    await waitFor(() => rig.sockets.length === 2 && c2.store.getState().connection === 'online', 4000, 'back')
+    await settle(50)
+  }
+
+  it('goes from this screen at once and to the relay, naming the mark', () => {
+    c2.markThreadDone('general', FIRST)
+    expect(stateNow()).toBe('idle')
+    expect(doneSent()).toEqual([['general', FIRST]])
+  })
+
+  it('made offline: sent once at the next `ready`, whose older status does not bring the row back', async () => {
+    await awayAndBack({ statuses: [mark(FIRST)] }, () => {
+      c2.markThreadDone('general', FIRST)
+      expect(stateNow()).toBe('idle')
+      expect(doneSent()).toEqual([])
+    })
+    expect(doneSent()).toEqual([['general', FIRST]])
+    expect(stateNow()).toBe('idle') // the scripted relay never answers, so this is the app's own doing
+  })
+
+  it('made offline while the agent asked again: the new mark shows', async () => {
+    await awayAndBack({ statuses: [mark(SECOND)] }, () => c2.markThreadDone('general', FIRST))
+    expect(c2.store.getState().statuses.general).toMatchObject(mark(SECOND))
+  })
+
+  it('a mark that is no longer the one on screen is left alone', () => {
+    rig.push(mkFrame('status', mark(SECOND) as never))
+    c2.markThreadDone('general', FIRST)
+    expect(c2.store.getState().statuses.general).toMatchObject(mark(SECOND))
+  })
+})

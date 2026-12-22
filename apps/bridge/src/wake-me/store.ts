@@ -14,7 +14,7 @@ export type WakeRow = {
   lane: string
   /** The thread it is shown and delivered in (main's: the default thread). */
   thread_id: string
-  /** When it fires (ms), as the scheduler will run it. */
+  /** The instant it fires (ms). The scheduler's job holds the same time as a wall time, which a zone change moves; this never moves. */
   at: number
   /** The note, already made visible and safe (one line, hidden characters escaped). */
   note: string
@@ -80,14 +80,12 @@ export class WakeMeStore {
     return (this.db.query('SELECT * FROM wake_me WHERE id = ?').get(id) as WakeRow | null) ?? undefined
   }
 
-  /** Moves a wake from one of `from` to `to`; true only for the one caller that made the move. */
-  move(id: string, from: readonly WakeState[], to: WakeState, now: number, at?: number): boolean {
+  /** Moves a wake from one of `from` to `to` (never its time); true only for the one caller that made the move. */
+  move(id: string, from: readonly WakeState[], to: WakeState, now: number): boolean {
     const marks = from.map(() => '?').join(', ')
     const r = this.db
-      .query(
-        `UPDATE wake_me SET state = ?, changed_at = ?${at === undefined ? '' : ', at = ?'} WHERE id = ? AND state IN (${marks})`,
-      )
-      .run(...([to, now, ...(at === undefined ? [] : [at]), id, ...from] as Array<string | number>))
+      .query(`UPDATE wake_me SET state = ?, changed_at = ? WHERE id = ? AND state IN (${marks})`)
+      .run(to, now, id, ...from)
     return r.changes === 1
   }
 

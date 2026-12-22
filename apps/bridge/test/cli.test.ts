@@ -92,16 +92,8 @@ describe('talos-app init', () => {
     expect(new ConfigFile(p.configJson).load().permission_relay).toBe(false)
   })
 
-  // #301: a new install starts Main and threads on the SDK (sdk_default in the new config.json; on Linux/WSL only a hand edit changes it)
+  // #301: a new install starts Main and threads on the SDK (sdk_default in the new config.json)
   describe('sdk_default on a new install', () => {
-    test('WSL setup runs the install (init) before it writes supervisor.json, so a new WSL install counts as new', () => {
-      const s = readFileSync(join(import.meta.dir, '../../windows/distro/setup-user.sh'), 'utf8')
-      const install = s.indexOf('./install.sh "${args[@]}"')
-      const settings = s.indexOf('conf="$HOME/.config/talos/app/supervisor.json"')
-      expect(install).toBeGreaterThan(-1)
-      expect(settings).toBeGreaterThan(install)
-    })
-
     const initArgs = ['init', '--relay-url', 'https://relay.example.com']
     const settings = (home: string) => writeFileSync(join(home, 'supervisor.json'), JSON.stringify({ agent_dir: home }))
 
@@ -234,12 +226,16 @@ describe('talos-app post, digest, status, doctor', () => {
     expect(f.message.author).toBe('system')
     expect(f.message.thread_id).toBe('inbox')
     expect(f.message.via).toBe('headless')
+    expect(f.silent).toBeUndefined()
+    await postSystemRow(env(h), 'inbox', 'Parked', { quiet: true })
+    const q = await h.relay.expectFrame('reply', (r) => r.message.text === 'Parked', { direction: 'from_bridge' })
+    expect(q.silent).toBe(true) // the relay sends no push for it and does not count it as unread
     expect(h.relay.bridgeConnected).toBe(false)
     await expect(postSystemRow(env(h), 'Not A Thread', 'x')).rejects.toThrow(/not a thread id/)
     // an agent runs `talos-app post`: there is no flag that makes its text a Talos notice
     const bad = cliIO()
     expect(await runCli(['post', '--system', 'inbox', 'x'], bad.io, env(h))).toBe(1)
-    expect(h.relay.http.filter((r) => r.path === '/bridge/post')).toHaveLength(1)
+    expect(h.relay.http.filter((r) => r.path === '/bridge/post')).toHaveLength(2)
   })
 
   // #2090: the supervisor's line is sent again after a DNS failure and after an answer that never came back; the relay keeps one

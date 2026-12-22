@@ -29,9 +29,7 @@ import {
   type FrameOf,
   type FrameType,
   folderSame,
-  HOST_LINUX_FEATURE,
   HOST_MAC_FEATURE,
-  HOST_WINDOWS_FEATURE,
   InboxItem,
   type InboxItemT,
   type JwkP256T,
@@ -83,6 +81,7 @@ import {
   type TalosClient,
   TalosClientError,
 } from './client.ts'
+import { endNeedsYou } from './endNeedsYou.ts'
 import { createFakeAgentsMd, type FakeAgentsMd, type FakeAgentsMdSeed } from './fakeAgentsMd.ts'
 import { createFakeAlwaysTools } from './fakeAlwaysTools.ts'
 import { createFakeBrowser, type FakeBrowser } from './fakeBrowser.ts'
@@ -109,7 +108,7 @@ import {
 import { createFakeVoiceLocal, type FakeVoiceLocal } from './fakeVoiceLocal.ts'
 import { HttpError } from './http.ts'
 import type { TraceClient } from './traceClient.ts'
-import { quietUnread } from './unreadUpdate.ts'
+import { quietUnread, withoutDeleted } from './unreadUpdate.ts'
 import type {
   AgentsMdClient,
   BugReportClient,
@@ -128,7 +127,7 @@ export type FakeClientOptions = {
   /** Start as if the relay's first `ready` had landed (the answer buttons wait for it). */
   ready?: boolean
   /** Which computer the fake agent runs on (lib/hostWords.ts): a Mac by default; 'none' plays an older bridge. */
-  host?: 'mac' | 'windows' | 'linux' | 'none'
+  host?: 'mac' | 'none'
   /** An older Mac that does not list voice-local/1 (Settings > Voice hides the local-voice controls). */
   noVoiceLocal?: boolean
   now?: () => number
@@ -338,11 +337,11 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       features: (state.presence.features ?? []).filter((f) => f !== 'voice-local/1'),
     }
   if (opts.macOffline) state.presence = { ...state.presence, bridge_online: false }
-  if (opts.host && opts.host !== 'mac') {
-    const other = { windows: HOST_WINDOWS_FEATURE, linux: HOST_LINUX_FEATURE, none: null }[opts.host]
-    const rest = (state.presence.features ?? []).filter((f) => f !== HOST_MAC_FEATURE)
-    state.presence = { ...state.presence, features: other ? [other, ...rest] : rest }
-  }
+  if (opts.host === 'none')
+    state.presence = {
+      ...state.presence,
+      features: (state.presence.features ?? []).filter((f) => f !== HOST_MAC_FEATURE),
+    }
   const store = createStore<ClientState>(() => state)
   const fakeVoiceLocal = createFakeVoiceLocal({ macOnline: () => store.getState().presence.bridge_online })
   // Like the real client: a send is 'sent' while the socket to the relay is up, whether or not the Mac is online, and
@@ -915,7 +914,7 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
       // what the relay keeps from devices it keeps from the fake app too: the webhook address comes back as its host only
       fakeWebhookUrl = saved.bug_webhook_url
       const next = stripDeviceHidden(saved)
-      set(() => ({ config: next, threads: next.threads }))
+      set((s) => ({ config: next, threads: next.threads, unread: withoutDeleted(s.unread, next) }))
     },
     async updateInbox(eventId, patch) {
       set((s) => ({
@@ -943,6 +942,9 @@ export function createFakeClient(opts: FakeClientOptions = {}): FakeClient {
           : {}),
       }))
       return true
+    },
+    markThreadDone(threadId, since) {
+      set((s) => endNeedsYou(s, threadId, since, Date.now()))
     },
     async loadHistory() {
       return {

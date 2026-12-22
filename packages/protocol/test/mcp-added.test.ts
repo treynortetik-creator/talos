@@ -26,6 +26,21 @@ describe('McpAddedServer', () => {
     expect(McpAddedServer.safeParse(withOauth).success).toBe(true)
     expect(McpAddedServer.safeParse({ ...stdio, oauth: { client_id: 'x' } }).success).toBe(false)
   })
+  it('keeps a sign-in port from 1 to 65535, with or without a client id', () => {
+    const takes = (oauth: unknown) => McpAddedServer.safeParse({ ...http, oauth }).success
+    for (const callback_port of [1, 8080, 65535]) {
+      expect(takes({ callback_port }), `${callback_port}`).toBe(true)
+      expect(takes({ client_id: 'client-1', callback_port }), `${callback_port}`).toBe(true)
+    }
+    for (const callback_port of [0, -1, 65536, 80.5, '8080', null])
+      expect(takes({ callback_port }), `${callback_port}`).toBe(false)
+  })
+  it('still refuses a sign-in with nothing in it, and a client secret without its client id', () => {
+    const takes = (oauth: unknown) => McpAddedServer.safeParse({ ...http, oauth }).success
+    expect(takes({})).toBe(false)
+    expect(takes({ client_secret: 'shh' })).toBe(false)
+    expect(takes({ client_secret: 'shh', callback_port: 8080 })).toBe(false)
+  })
   it('refuses names Talos keeps, and names that break a tool prefix', () => {
     for (const name of [
       'talos-app',

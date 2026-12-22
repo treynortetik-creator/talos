@@ -1,39 +1,65 @@
 // Tap-to-answer: the short answers an agent offers under a message that ends in a question (protocol `Message.choices`), plus
 // Other. A tap sends the choice as the owner's own message through the client's normal signed send (queued while offline), with
 // `reply_to` the agent's message. Each choice is drawn as text, never as markdown, a link or HTML.
-import type { MessageT } from '@talos-app/protocol'
+
+import { type MessageT, VOICE_FOLLOW_UP_FAILED_TEXT } from '@talos-app/protocol'
 import { useRef } from 'react'
 import { create } from 'zustand'
 import { useTalosClient } from '../../lib/client.ts'
 import { replyExcerpt } from '../../lib/replyExcerpt.ts'
+import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { Button } from '../../ui/button.tsx'
 import { useComposerStore } from '../composer/composerStore.ts'
 
-/** The agent's spoken copy of a message: a file message, `reply_to` that message, carrying only voice-reply audio. */
-const isVoiceCopy = (m: MessageT): boolean =>
+/**
+ * What the bridge sends after a message it was asked to speak: a file message, `reply_to` that message, carrying only
+ * voice-reply audio, or the fixed line that says the audio could not be delivered.
+ */
+const isSpokenFollowUp = (m: MessageT): m is MessageT & { reply_to: string } =>
   m.author === 'agent' &&
-  m.kind === 'file' &&
   m.reply_to !== undefined &&
-  m.attachments.length > 0 &&
-  m.attachments.every((a) => a.role === 'voice_reply')
+  (m.kind === 'file'
+    ? m.attachments.length > 0 && m.attachments.every((a) => a.role === 'voice_reply')
+    : m.kind === 'text' && m.text === VOICE_FOLLOW_UP_FAILED_TEXT)
+
+const isQuestion = (m: MessageT): boolean =>
+  m.author === 'agent' && m.kind === 'text' && !!m.choices && m.choices.length > 0
 
 /**
- * The message whose choices may be shown: the newest one that is not a system row, when the agent wrote it and it offers some.
- * The question's own spoken copy (sent after it) is skipped; audio for any other message still counts as a later message.
+ * The messages whose choices may be shown, oldest first: the questions nobody has answered (`reply_to` answers one) and
+ * nothing after them has retired. One pass, oldest to newest, so a row only ever retires the questions before it:
+ * - a system row, another question and the owner's answer to a question retire nothing;
+ * - nor does what the agent sends straight after an answer (text, card, file, app view): it nearly always replies to one;
+ * - the spoken follow-up of a question or of such a reply retires nothing; one of any other message does;
+ * - every other row retires them: a typed message (also one that quotes something that is not a question), an agent message
+ *   that follows no answer, an event.
  */
-export function answerableChoicesId(messages: readonly MessageT[]): string | undefined {
-  const spokenFor: string[] = []
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i] as MessageT
+export function answerableChoicesIds(messages: readonly MessageT[]): string[] {
+  const questions = new Set(messages.filter(isQuestion).map((m) => m.id))
+  const isAnswer = (m: MessageT) => m.author === 'owner' && m.reply_to !== undefined && questions.has(m.reply_to)
+  const answered = new Set(messages.filter(isAnswer).map((m) => m.reply_to))
+  let open: string[] = []
+  let afterAnswer = false
+  const current = new Set<string>() // questions and replies to answers since the last row that retired them all
+  for (const m of messages) {
     if (m.author === 'system') continue
-    if (isVoiceCopy(m)) {
-      spokenFor.push(m.reply_to as string)
-      continue
+    if (isSpokenFollowUp(m)) {
+      if (!current.has(m.reply_to)) open = []
+    } else if (isQuestion(m)) {
+      current.add(m.id)
+      open.push(m.id)
+      afterAnswer = false
+    } else if (isAnswer(m)) {
+      afterAnswer = true
+    } else if (afterAnswer && (m.author === 'agent' || m.kind === 'app')) {
+      current.add(m.id)
+    } else {
+      open = []
+      current.clear()
+      afterAnswer = false
     }
-    if (spokenFor.some((id) => id !== m.id)) return undefined
-    return m.author === 'agent' && m.kind === 'text' && m.choices && m.choices.length > 0 ? m.id : undefined
   }
-  return undefined
+  return open.filter((id) => !answered.has(id))
 }
 
 /**
@@ -50,11 +76,11 @@ const markTap = (id: string, failed: boolean) =>
 export const resetFailedTaps = () => useFailedTaps.setState({ failed: {} })
 
 /**
- * The message whose buttons show: `answerableChoicesId`, but only once this thread has caught up with the relay (online, and the
- * first `ready` of this run seen). A cached snapshot may hold a question that was already answered on another device.
+ * The messages whose buttons show: `answerableChoicesIds`, but only once this thread has caught up with the relay (online, and
+ * the first `ready` of this run seen). A cached snapshot may hold a question that was already answered on another device.
  */
-export const shownChoicesId = (messages: readonly MessageT[], caughtUp: boolean): string | undefined =>
-  caughtUp ? answerableChoicesId(messages) : undefined
+export const shownChoicesIds = (messages: readonly MessageT[], caughtUp: boolean): string[] =>
+  caughtUp ? answerableChoicesIds(messages) : []
 
 const excerptOf = replyExcerpt
 
@@ -71,7 +97,7 @@ export function ChoiceButtons({ m }: { m: MessageT }) {
     markTap(m.id, false)
     try {
       await client.sendMessage({ threadId: m.thread_id, text: choice, replyTo: m.id })
-      // the owner's message is now the newest, so these go; the guard stays on until then
+      // the owner's message answers this question, so these go; the guard stays on until then
     } catch {
       sending.current = false
       markTap(m.id, true)
@@ -85,9 +111,9 @@ export function ChoiceButtons({ m }: { m: MessageT }) {
     <div className="mt-2" data-testid="msg-choices">
       <div className="flex flex-wrap gap-2">
         {choices.map((c) => (
-          <Button key={c} variant="outline" onClick={() => void pick(c)} data-testid="msg-choice">
+          <AnswerButton key={c} variant="outline" onClick={() => void pick(c)} data-testid="msg-choice">
             <span className="[overflow-wrap:anywhere]">{c}</span>
-          </Button>
+          </AnswerButton>
         ))}
         <Button variant="ghost" onClick={other} data-testid="msg-choice-other">
           Other

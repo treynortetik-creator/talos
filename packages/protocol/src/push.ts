@@ -1,6 +1,8 @@
 import { z } from 'zod'
+import { payloadHash } from './canonical.ts'
 import { CardId, DeviceId, IsoTs, ThreadId } from './ids.ts'
-import { cardExpiryMs } from './models.ts'
+import { bindingFrom, type CardT, cardExpiryMs } from './models.ts'
+import { clipUnits } from './untrusted.ts'
 
 // The action identifiers already understood by the phone.
 export const CARD_PUSH_ACTIONS = { approve: 'TALOS_ACT_APPROVE', reply: 'TALOS_ACT_REPLY' } as const
@@ -171,19 +173,36 @@ function threadLabel(intent: PushIntent, config: PushConfig): string {
   return 'a thread'
 }
 
+export const MAC_ALERT_TAG = 'mac'
+export const MAC_MESSAGES_TAG = 'mac-messages'
+/**
+ * "Stopped" and "back" share one tag, so a phone that comes back online shows only the newer one. "Your messages have not reached…" has
+ * its own: the Mac being back for a moment does not mean they arrived, and that warning is sent once.
+ */
+const MAC_ALERT_TAGS: Partial<Record<PushTemplate, string>> = {
+  session_stopped: MAC_ALERT_TAG,
+  mac_back: MAC_ALERT_TAG,
+  messages_waiting: MAC_MESSAGES_TAG,
+}
 /**
  * How long a push may wait for a device that is offline or asleep, and how urgently it is delivered. A card push is the
  * one that waits on the owner (`needs_you`, kind `card`): it goes out with high urgency and keeps for a day. Everything
  * else is a heads-up that is stale within the hour, except a digest (the overnight items, the wake-up summary after the quiet
- * window): it is sent once and settled, so a phone that was offline when it went out still gets it, for 12 hours. Both transports pick from the payload, so a template cannot get one
- * without the other. (How long a card itself lives is the owner's call, O2; this only keeps the push from dying first.)
+ * window) and the alerts that the Mac is gone, is back, or never got the owner's messages (MAC_ALERT_TAGS): each is sent once and settled,
+ * so a phone that was offline when it went out (a flight) still gets it, for 12 hours. Both transports pick from the payload, so a template
+ * cannot get one without the other. (How long a card itself lives is the owner's call, O2; this only keeps the push from dying first.)
  */
 export const PUSH_TTL_S = { normal: 3600, card: 86_400, digest: 43_200 } as const
 export function pushIsCard(p: Pick<PushPayloadT, 'talos'>): boolean {
   return p.talos.kind === 'card'
 }
-export function pushTtlSeconds(p: Pick<PushPayloadT, 'talos'>, secondsLeft?: number): number {
-  const base = pushIsCard(p) ? PUSH_TTL_S.card : p.talos.kind === 'digest' ? PUSH_TTL_S.digest : PUSH_TTL_S.normal
+export function pushTtlSeconds(
+  p: Pick<PushPayloadT, 'talos'> & { notification?: { tag?: string | undefined } },
+  secondsLeft?: number,
+): number {
+  const tag = p.notification?.tag
+  const digest = p.talos.kind === 'digest' || tag === MAC_ALERT_TAG || tag === MAC_MESSAGES_TAG
+  const base = pushIsCard(p) ? PUSH_TTL_S.card : digest ? PUSH_TTL_S.digest : PUSH_TTL_S.normal
   // A push must not outlive the card it is about: a phone that was out of signal for hours would otherwise get a
   // time-sensitive "Needs you" for a card that is long gone. Only a card push is capped; 0 means "now or never".
   if (!pushIsCard(p) || secondsLeft === undefined || !Number.isFinite(secondsLeft)) return base
@@ -225,14 +244,25 @@ export function isNeedsYouPush(intent: Pick<PushIntent, 'template' | 'outcome'>)
 
 /** The slice of a card the app badge looks at. */
 export type BadgeCard = { state: string; expires_at: string; relay_expires_at?: string; thread_id: string }
+
+/** A pending card whose render no longer matches the hash the Mac signed: the app never lets it be approved, so it is not counted. */
+export function isAlteredCard(card: CardT): boolean {
+  return card.state === 'pending' && payloadHash(bindingFrom(card)) !== card.payload_hash
+}
+// A full card (as the relay and the app hold it) can be checked; a bare slice cannot, and is counted as before.
+function isFullCard(c: BadgeCard): c is CardT {
+  const x = c as Partial<CardT>
+  return typeof x.payload_hash === 'string' && Array.isArray(x.fields) && Array.isArray(x.attachments)
+}
 /** The slice of a thread the app badge looks at. */
 export type BadgeThread = { id: string; archived?: boolean; notify?: string }
 
 /**
  * The number on the app icon, on the relay (in each push) and on the phone and web app (between pushes). One function so
  * they cannot disagree: open (pending, unexpired) cards plus unread messages. Unread leaves out archived threads and threads
- * whose notifications are off; open cards are never left out, because a card waits on the owner whatever the thread's
- * notify setting (Home still lists it under Needs you, and a card pushed from an archived thread must count). (Owner call O21. To go back to open
+ * whose notifications are off. An open card counts whatever its thread's notify setting, because it waits on the owner; only a
+ * card altered on the way is left out, as Needs you does. (A card pushed from an archived thread
+ * must count.) (Owner call O21. To go back to open
  * cards only, make the `unread` sum below 0; nothing else needs to change.)
  */
 export function badgeCount(
@@ -244,10 +274,18 @@ export function badgeCount(
   nowMs: number,
 ): number {
   const quiet = new Set(s.threads.filter((t) => t.archived === true || t.notify === 'off').map((t) => t.id))
-  const cards = s.cards.filter((c) => c.state === 'pending' && cardExpiryMs(c) > nowMs).length
+  const cards = s.cards.filter(
+    (c) => c.state === 'pending' && cardExpiryMs(c) > nowMs && !(isFullCard(c) && isAlteredCard(c)),
+  ).length
   let unread = 0
   for (const [id, n] of Object.entries(s.unread)) if (!quiet.has(id) && n > 0) unread += n
   return cards + unread
+}
+
+const MESSAGES_WAITING_ROOM = 80 - 'Your messages have not reached  yet. Wake its Mac today.'.length
+/** A name shortened to `room` UTF-16 units with an ellipsis, so the fixed sentence after it is never cut. */
+function fitName(name: string, room: number): string {
+  return name.length <= room ? name : `${clipUnits(name, Math.max(0, room - 1))}…`
 }
 
 export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnly = false): PushPayloadT {
@@ -258,7 +296,7 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
   const T = {
     reply: { body: outcome ? `${REPLY_OUTCOME_WORDS[outcome]} in ${thread}` : `New reply in ${thread}`, kind: 'reply' },
     needs_you: { body: `Needs you in ${thread}`, kind: 'card' },
-    overnight: { body: `Overnight: ${n} items`, kind: 'digest' },
+    overnight: { body: `Overnight: ${n} ${n === 1 ? 'item' : 'items'}`, kind: 'digest' },
     session_stopped: { body: `${agent}'s Mac session stopped`, kind: 'system' },
     device_pinned: { body: 'New device pinned', kind: 'system' },
     bridge_key: { body: 'Your bridge key may be in use somewhere else', kind: 'system' },
@@ -281,7 +319,10 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
     mac_back: { body: `${agent}'s Mac is back`, kind: 'system' },
     disk_low: { body: `${agent}'s Mac disk is nearly full`, kind: 'system' },
     action_failed: { body: 'That tap did not go through. Open Talos to check.', kind: 'system' },
-    messages_waiting: { body: `Your messages have not reached ${agent} yet. Wake its Mac today.`, kind: 'system' },
+    messages_waiting: {
+      body: `Your messages have not reached ${fitName(agent, MESSAGES_WAITING_ROOM)} yet. Wake its Mac today.`,
+      kind: 'system',
+    },
     card_expiring: { body: `A card in ${thread} expires soon`, kind: 'card' },
     quiet_summary: { body: quietSummaryBody(intent.replies, intent.cards), kind: 'digest' },
     session_waiting: {
@@ -305,7 +346,7 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
   else if (tid) navigate = `/t/${tid}`
   const notification: PushPayloadT['notification'] = {
     title: agent.slice(0, 40),
-    body: entry.body.slice(0, 80),
+    body: clipUnits(entry.body, 80),
     navigate,
     silent: false,
   }
@@ -315,6 +356,11 @@ export function buildPushPayload(intent: PushIntent, config: PushConfig, openOnl
   if (intent.template === 'card_expiring' && notification.tag) notification.renotify = true
   // A session's wait shares its thread's tag with the reply banner that usually came just before: it must still be heard.
   if (intent.template === 'session_waiting' && notification.tag) notification.renotify = true
+  const macTag = MAC_ALERT_TAGS[intent.template]
+  if (macTag) {
+    notification.tag = macTag
+    notification.renotify = true // each one is news, also when it replaces another
+  }
   if (intent.app_badge !== undefined) notification.app_badge = Math.trunc(intent.app_badge)
   const talos: PushPayloadT['talos'] = { v: 1, kind: entry.kind }
   if (tid) talos.thread_id = tid

@@ -341,7 +341,7 @@ export const SchedulerHealth = z.strictObject({
     version: z.string().max(20).nullable(),
     api: z.number().int().nullable(),
   }),
-  tz: IanaZone, // the SCHEDULER's zone; the app labels times when it differs from config.timezone
+  tz: IanaZone, // the SCHEDULER's zone; the app labels times when the device's clock shows another time
   host_label: z.string().max(64), // the Mac's ComputerName, sanitized
   session_runner: z.enum(['talos', 'hook', 'unknown']),
   paused_all: z.boolean(),
@@ -512,24 +512,24 @@ No card asks for a passkey, high risk or not: the owner's signed tap approves it
 
 ### S2.4 Limits (bytes are UTF-8)
 
-| Thing                                                                 | Limit                                                                                                                    | Enforced by               |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| schedules per snapshot                                                | 200 (more → `truncated` issue; the least recently updated are dropped)                                                   | bridge + schema           |
-| prompt in a card / draft                                              | 16 KiB; no C0 controls except `\n` `\t`                                                                                  | schema refine, `validate` |
-| prompt in a detail                                                    | 64 KiB, then truncated with `prompt_truncated:true`                                                                      | adapter                   |
-| prompt over 16 KiB on disk (Chronos allows 200 KB, `ui/server.py:71`) | job is `editable:false` with "Prompt is longer than the app can edit. Edit it at the Mac"                                | adapter                   |
-| update card body                                                      | line diff (Before/After of changed fields; prompt as a unified diff), capped at 16 KiB, then "… full text under Details" | bridge                    |
-| card payload                                                          | ≤ 64 KiB after JCS (SPEC 3.3), guaranteed by the 16 KiB prompt cap (JCS at most doubles `"` and `\`)                     | bridge assert             |
-| report excerpt                                                        | 4 KiB, plain text, control chars stripped                                                                                | bridge                    |
-| `schedules.list` / `get`                                              | 12/min per socket                                                                                                        | relay                     |
-| `schedule.patch`                                                      | 30/hour                                                                                                                  | relay                     |
-| `schedule.run_now`                                                    | 20/hour total                                                                                                            | relay / bridge            |
-| `schedule.control`                                                    | 60/hour, of which `retry_headless` and `restart_scheduler` 6/hour together                                               | relay                     |
-| `schedule_propose` (agent)                                            | 10/hour, ≤ 20 pending schedule cards                                                                                     | bridge                    |
-| job memory notepad                                                    | 2,048 bytes; a longer one is cut and the next prompt says so                                                             | bridge                    |
-| job memory results                                                    | the last 3 per job, 280 characters each                                                                                  | bridge                    |
-| adapter call                                                          | `TALOS_APP_SCHEDULER_TIMEOUT_S` (15 s), then killed                                                                      | bridge                    |
-| pending request map (relay)                                           | 30 s TTL, 100 entries per socket                                                                                         | relay                     |
+| Thing                                                                 | Limit                                                                                                            | Enforced by               |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| schedules per snapshot                                                | 200 (more → `truncated` issue; the least recently updated are dropped)                                           | bridge + schema           |
+| prompt in a card / draft                                              | 16 KiB; no C0 controls except `\n` `\t`                                                                          | schema refine, `validate` |
+| prompt in a detail                                                    | 64 KiB, then truncated with `prompt_truncated:true`                                                              | adapter                   |
+| prompt over 16 KiB on disk (Chronos allows 200 KB, `ui/server.py:71`) | job is `editable:false` with "Prompt is longer than the app can edit. Edit it at the Mac"                        | adapter                   |
+| update card body                                                      | line diff (Before/After of changed fields; prompt as a unified diff), capped at 16 KiB, then "… full text below" | bridge                    |
+| card payload                                                          | ≤ 64 KiB after JCS (SPEC 3.3), guaranteed by the 16 KiB prompt cap (JCS at most doubles `"` and `\`)             | bridge assert             |
+| report excerpt                                                        | 4 KiB, plain text, control chars stripped                                                                        | bridge                    |
+| `schedules.list` / `get`                                              | 12/min per socket                                                                                                | relay                     |
+| `schedule.patch`                                                      | 30/hour                                                                                                          | relay                     |
+| `schedule.run_now`                                                    | 20/hour total                                                                                                    | relay / bridge            |
+| `schedule.control`                                                    | 60/hour, of which `retry_headless` and `restart_scheduler` 6/hour together                                       | relay                     |
+| `schedule_propose` (agent)                                            | 10/hour, ≤ 20 pending schedule cards                                                                             | bridge                    |
+| job memory notepad                                                    | 2,048 bytes; a longer one is cut and the next prompt says so                                                     | bridge                    |
+| job memory results                                                    | the last 3 per job, 280 characters each                                                                          | bridge                    |
+| adapter call                                                          | `TALOS_APP_SCHEDULER_TIMEOUT_S` (15 s), then killed                                                              | bridge                    |
+| pending request map (relay)                                           | 30 s TTL, 100 entries per socket                                                                                 | relay                     |
 
 ### S2.5 HTTP routes
 
@@ -1012,7 +1012,11 @@ Times and plain words come from the real Chronos output (golden fixtures, S9), n
   - **Off:** disabled, paused-all, event-only and command jobs.
 - **The row switch is Pause**, not `enabled`. Pausing is reversible, writes nothing to the registry and needs no card.
   A disabled job shows "Off" and a [Turn on] text button, which goes through a card.
-- **Time zones.** Times are in the scheduler's zone. If `health.tz ≠ config.timezone`, each time gets a zone suffix.
+- **Time zones.** Times are in the scheduler's zone (`health.tz`, the Mac's clock). When the device in the owner's hand shows a
+  different time at that instant, each time gets a zone suffix ("3:00 PM EST"). The zones' real offsets are compared, not their
+  names, so two names for one clock count as a match; `config.timezone` plays no part. Where a job's time is set or read in full
+  (the form, its "Saved." screen, and the next runs on the job's page), the app names the Mac's clock and gives both times:
+  "3:00 PM New York time, 12:00 PM where you are". A repeating job is compared at its next run. When the clocks match, nothing is added.
 - **Refreshing.** Pull to refresh sends `schedules.list`. The app re-fetches automatically on any `schedule.status`
   whose `etag`/`state_rev` differs from its cache. The last snapshot is cached in IndexedDB (`talos-app` db, store
   `schedules`).
@@ -1183,6 +1187,16 @@ Accessibility follows SPEC 8.9:
   the tool) comes back as a failure that says the action may or may not have run and what to do next (for a start: check
   `schedules_list`, asking again is safe; for a propose: a card may be waiting, don't propose again until you've looked); it is
   never an empty result.
+
+**The time of a one-time job.** The scheduler reads `once.at` in its own zone, which follows the Mac. `local_time` is in the
+zone of Settings, which doesn't. So `schedule_propose` also takes an `at` with an offset or `Z` and turns it into the
+scheduler's local time. It refuses an `at` without an offset when the two zones would make it different moments, a time that
+has passed (also when a finished one-time job is turned back on with no new time), and a time in the second pass of a
+fall-back hour. The refusal of an `at` without an offset gives both readings, each with the offset of that date. It also refuses
+a one-time job the scheduler has no run ahead for (it runs one once per date). The answer names the scheduler's zone and its
+current time. A card drawn before the Mac changed zone is not saved if the job would now run at another moment, and neither is
+one approved (nor an owner's form saved) after the job's time and its `catchup_min` have passed. Inside that window the job is
+saved and the result says it runs now. A repeating job's times are always local times in the scheduler's zone.
 
 Main's tools do not change.
 - The generic `card` tool refuses `kind:'schedule'` (the enum at `card.ts:22` stays as it is).
@@ -1832,7 +1846,7 @@ WP-S1 captures, including the captured `card.create`, as the FakeBridge's respon
 - **States:**
   - Every S5.6 state renders.
   - `session_runner_conflict` and `tcc_suspected` open their fix sheets, and Retry sends `retry_headless`.
-  - The zone suffix appears when `health.tz` differs.
+  - The zone suffix appears when the device's clock differs from `health.tz` at that instant.
   - An unknown `protocol` shows "Update the app".
   - An unadvertised feature shows "Update Talos on your Mac".
 - **Accessibility:** axe reports zero serious/critical issues on the list and the detail, light and dark.

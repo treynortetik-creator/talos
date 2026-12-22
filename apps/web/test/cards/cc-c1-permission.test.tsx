@@ -2,6 +2,7 @@
 // behind Details, never cut by the app, with Claude's own summary after it; a card that does not show all of its
 // call keeps Allow with a note saying what is missing (only a repeated id has none), and an old card says it may already have
 // been answered at the Mac.
+
 import {
   composePermissionCard,
   PERMISSION_OLD_CLIENT_WARNING,
@@ -15,6 +16,7 @@ import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { approvalIsOpen } from '../../src/lib/approvalOpen.ts'
 import { ClientProvider } from '../../src/lib/client.ts'
+import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
@@ -48,7 +50,7 @@ afterEach(() => {
 })
 
 const open = async () => {
-  await userEvent.click(screen.getByTestId('permission-open'))
+  await userEvent.click(armed(screen.getByTestId('permission-open')))
   return screen.getByTestId('approval-sheet')
 }
 const allowBtn = () =>
@@ -65,7 +67,7 @@ describe('the compact card in the thread', () => {
       screen.getByText(/Group the photos/, { exact: false, selector: 'div.whitespace-pre-wrap' }).textContent,
     ).toBe(plan)
     expect(screen.getByTestId('permission-preview').textContent).toContain('allowedPrompts')
-    await userEvent.click(screen.getByRole('button', { name: 'Start this plan' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Start this plan' })))
     await waitFor(() =>
       expect(client.sent.at(-1)).toMatchObject({
         type: 'card.resolve',
@@ -93,7 +95,7 @@ describe('the compact card in the thread', () => {
     const c = make()
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Allow' })))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.at(-1)).toMatchObject({
       type: 'card.resolve',
@@ -150,7 +152,7 @@ describe('the compact card in the thread', () => {
     const c = make()
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Deny' })))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.at(-1)).toMatchObject({
       type: 'card.resolve',
@@ -195,7 +197,7 @@ describe('the full-screen approval sheet', () => {
   it.each(['Close', 'Deny'])('%s closes the review and the next Back leaves General', async (action) => {
     const { router } = renderReviewRoute()
     const sheet = await open()
-    await userEvent.click(within(sheet).getByRole('button', { name: action }))
+    await userEvent.click(armed(within(sheet).getByRole('button', { name: action })))
     await waitFor(() => expect(screen.queryByTestId('approval-sheet')).toBeNull())
     expect(router.state.location.pathname).toBe('/t/general')
     await act(() => router.navigate(-1))
@@ -230,7 +232,7 @@ describe('the full-screen approval sheet', () => {
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
     await open()
-    await userEvent.click(screen.getByTestId('approval-close'))
+    await userEvent.click(armed(screen.getByTestId('approval-close')))
     expect(screen.queryByTestId('approval-sheet')).toBeNull()
     expect(approvalIsOpen()).toBe(false)
     expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(false)
@@ -267,7 +269,7 @@ describe('the full-screen approval sheet', () => {
     renderWith(<LiveCard id={c.id} />, client)
     await open()
     expect(allowBtn().disabled).toBe(false)
-    await userEvent.click(allowBtn())
+    await userEvent.click(armed(allowBtn()))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(c.risk).toBe('low')
     expect(client.sent.at(-1)).toMatchObject({
@@ -286,7 +288,7 @@ describe('the full-screen approval sheet', () => {
     expect(allowBtn().disabled).toBe(false)
     const deny = within(screen.getByTestId('approval-sheet')).getByRole('button', { name: 'Deny' }) as HTMLButtonElement
     expect(deny.disabled).toBe(false)
-    await userEvent.click(deny)
+    await userEvent.click(armed(deny))
     await waitFor(() => expect(client.sent.at(-1)).toMatchObject({ action: 'kill', card_id: c.id }))
   })
 

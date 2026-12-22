@@ -19,12 +19,13 @@ import {
   SIGNIN_FOOTNOTE,
   SIGNIN_SENDING_TEXT,
 } from '@talos-app/protocol'
-import { type ReactNode, type Ref, useState } from 'react'
+import type { ReactNode, Ref } from 'react'
 import { hostSteps, useHost } from '../../lib/hostWords.ts'
+import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
-import { Button } from '../../ui/index.ts'
+import { useAnswerDraft } from './answerDrafts.ts'
 import { DialogQuestions } from './DialogQuestions.tsx'
-import { isExpiredNow } from './logic.ts'
+import { expiredDialogReasonLine, expiredReasonLine, isExpiredNow } from './logic.ts'
 import { SignInFields } from './SignInFields.tsx'
 import { formatClock, formatExpiry, revealHidden } from './util.ts'
 
@@ -87,7 +88,9 @@ export function DialogCard({
   onAnswers,
 }: DialogCardProps) {
   const host = useHost()
-  const [text, setText] = useState('')
+  // by the card and what it asks: another card, or this one with other questions, starts empty
+  const [draft, onDraft] = useAnswerDraft(card.id, hash)
+  const text = draft.text
   const d = dialogOf(card)
   const phase = phaseOf(card, isExpiredNow(card, now), decided)
   const shell = (children: ReactNode, tone = 'border-warn') => (
@@ -136,7 +139,11 @@ export function DialogCard({
   const when = formatClock(card.result?.at ?? card.resolution?.at ?? '', timeZone)
   // what the card says under the title once it is no longer waiting
   const expiredText = signInUrl === undefined ? hostSteps(host).dialogExpired : SIGNIN_CLOSED_TEXT
-  const resultText = phase === 'expired' ? expiredText : (result ?? '')
+  const reasonOf = signInUrl === undefined ? expiredDialogReasonLine : expiredReasonLine
+  const reasonLine = phase === 'expired' ? reasonOf(card, host) : null
+  // With a reason to show, a prompt's stock sentence would contradict it ("still waiting" after the agent went on). A sign-in's does not.
+  const endedText = reasonLine && signInUrl === undefined ? 'Expired.' : expiredText
+  const resultText = phase === 'expired' ? endedText : (result ?? '')
 
   return shell(
     <>
@@ -175,6 +182,11 @@ export function DialogCard({
           {revealHidden(resultText)}
         </p>
       ) : null}
+      {reasonLine ? (
+        <p data-testid="expired-reason" className="mt-1 text-sm text-text-2 [overflow-wrap:anywhere]">
+          {revealHidden(reasonLine)}
+        </p>
+      ) : null}
       {phase === 'answered' ? (
         <p data-testid="dialog-meta" className="mt-1 font-mono text-xs text-text-2">
           {[
@@ -198,7 +210,14 @@ export function DialogCard({
           {signInUrl !== undefined ? (
             <SignInFields url={signInUrl} titleId={titleId} busy={busy} onSend={onSignIn} />
           ) : d.questions !== undefined ? (
-            <DialogQuestions questions={d.questions} titleId={titleId} busy={busy} onSend={onAnswers} />
+            <DialogQuestions
+              questions={d.questions}
+              titleId={titleId}
+              busy={busy}
+              draft={draft}
+              onDraft={onDraft}
+              onSend={onAnswers}
+            />
           ) : (
             <fieldset
               data-testid="dialog-buttons"
@@ -206,9 +225,9 @@ export function DialogCard({
             >
               <legend className="sr-only">Choose an answer</legend>
               {d.dialog_kind === 'login' ? (
-                <Button disabled={busy} onClick={() => onChoose(null)}>
+                <AnswerButton disabled={busy} onClick={() => onChoose(null)}>
                   {dialogVisibleText(card.primary_label)}
-                </Button>
+                </AnswerButton>
               ) : (
                 d.options.map((label, i) =>
                   i === d.free_text ? (
@@ -237,19 +256,22 @@ export function DialogCard({
                         aria-invalid={text !== '' && cleanDialogText(text) === null}
                         aria-describedby={`${titleId}-text-hint`}
                         className="min-h-11 min-w-0 rounded-button border border-line bg-surface-2 px-3 py-2 text-base text-text"
-                        onChange={(e) => setText(e.target.value)}
+                        onChange={(e) => {
+                          const words = e.target.value
+                          onDraft(() => ({ text: words }))
+                        }}
                       />
                       <p id={`${titleId}-text-hint`} className="text-xs text-text-2">
                         {text !== '' && cleanDialogText(text) === null
                           ? 'Use plain text on one line.'
                           : 'Typed to your agent exactly as you write it.'}
                       </p>
-                      <Button type="submit" variant="outline" disabled={busy || cleanDialogText(text) === null}>
+                      <AnswerButton type="submit" variant="outline" disabled={busy || cleanDialogText(text) === null}>
                         Send your answer
-                      </Button>
+                      </AnswerButton>
                     </form>
                   ) : (
-                    <Button
+                    <AnswerButton
                       // the screen order is the identity: two options may read the same
                       // biome-ignore lint/suspicious/noArrayIndexKey: options are fixed for the life of the card
                       key={i}
@@ -259,7 +281,7 @@ export function DialogCard({
                       onClick={() => onChoose(i)}
                     >
                       {dialogVisibleText(label)}
-                    </Button>
+                    </AnswerButton>
                   ),
                 )
               )}

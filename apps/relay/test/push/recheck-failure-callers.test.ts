@@ -305,7 +305,8 @@ describe('an unreadable device list is a failed send, not "nobody to notify"', (
       w.clock.advance(SUMMARY_TICK_MS)
       await waitFor(() => looks.n > before, 10_000, 'a look after the record')
     }
-    expect(w.alerts()).toEqual(['3 replies'])
+    // the Mac is gone in this test's morning, and its "stopped", refused by the same failing list, is tried again too (#2408)
+    expect(w.alerts().filter((x) => !x.includes('session stopped'))).toEqual(['3 replies'])
   })
 
   it('test push (?via=apns): a failing list answers 502, not 409 no_device; once it reads, 204', async () => {

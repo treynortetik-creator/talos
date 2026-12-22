@@ -17,6 +17,7 @@ import {
   deliveriesInLastHour,
   getConn,
   listConns,
+  PAUSED_REASON,
   randomId,
   secretsFor,
   toConn,
@@ -193,7 +194,8 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   const mod = rt.module(conn.integration)
   if (!integrationEnabled(rt, conn.integration)) return json(403, { error: 'integration_disabled' }) // nothing stored
   if (conn.status === 'paused') {
-    addDelivery(rt, conn.id, 200, 'paused')
+    // Answered before any signature check or rate limit, so anyone with the URL gets here: one counted row a minute.
+    addCountedDelivery(rt, conn.id, 200, PAUSED_REASON)
     return json(200, { ok: true })
   }
   const bodyMax = conn.integration === 'peer' ? PEER_BODY_MAX_BYTES : MAX_BODY_BYTES
@@ -216,12 +218,15 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   const hs = mod.handshake?.(raw, vconn)
   if (hs) return { status: hs.status, contentType: hs.contentType, body: hs.body }
 
-  const now = rt.now() // one time for both checks, so an event near the skew edge cannot pass the first and fail the second
+  // One time for every signature check below, so an event near the skew edge cannot pass the first and fail a later one.
+  const now = rt.now()
   const v = await mod.verify({ headers: req.headers, rawBody: body, url: req.url, now }, vconn)
   if (!v.ok) return rejectUnverified(rt, conn, req.ip, v.reason)
   // Within the day after a secret change the previous secret still verifies. Which one matched is asked by checking the
-  // current one alone: an event only the previous secret signs is the old app's, and must not teach this connection its
-  // bot ids or team again (it is still delivered). Only a module that learns pays for the second check.
+  // current one alone: an event only the previous secret signs is the old app's, and must not teach this connection
+  // anything. While the bot's ids are not known, the unlearned-bot check below answers it first (acknowledged, not
+  // delivered). This one covers what is left: the ids are known but the team is not, so the event is delivered and its team
+  // is not learned. Only a module that learns pays for the second check.
   const byPrevious =
     secrets.length > 1 &&
     moduleExtras(mod).learn !== undefined &&
@@ -244,7 +249,7 @@ export async function handleHookRequest(rt: HooksRuntime, req: HookRequest): Pro
   // like any other verified delivery.
   if (fresh.extra.identity === 'bot' && (!fresh.extra.bot_user_id || !fresh.extra.bot_app_id)) {
     const current = mod.verify(
-      { headers: req.headers, rawBody: body, url: req.url, now: rt.now() },
+      { headers: req.headers, rawBody: body, url: req.url, now },
       { secrets: verifySecretsFor(rt, fresh, mod).slice(0, 1), extra: fresh.extra },
     )
     // A module whose verify is async cannot be checked without an await here: fail closed (do not learn).

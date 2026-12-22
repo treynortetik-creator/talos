@@ -5,7 +5,7 @@ import { uptime } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { appAwayNotice, ownerQuitHolds } from './app-away-notice.ts'
 import { appPaneGone, appPaneSignals } from './app-pane-main.ts'
-import { buildMainEnv } from './launch-env.ts'
+import { buildMainEnv, dropTokenEnv } from './launch-env.ts'
 import { readSupervisorConfig } from './main-config.ts'
 import { macMainHost } from './main-mac-host.ts'
 import type { MainEvent } from './notices.ts'
@@ -44,8 +44,6 @@ export function macMainWiring(
   home: string,
   userHome: string,
   audit: (event: string, fields?: Record<string, string>) => void,
-  /** The tray's token for an environment (first-start-wiring.ts). */
-  withToken: (env: Record<string, string>) => Record<string, string>,
   /** The takeover check's `claude agents --json` with Main's environment. */
   listAgents: (mainEnv: Record<string, string>) => Promise<AgentEntry[] | null>,
   /** Tells the owner (notices.ts): the line for an absent app goes through it. */
@@ -70,7 +68,7 @@ export function macMainWiring(
     const id = c.session.id?.toLowerCase()
     if (!id) return false
     const list = await listAgents(
-      buildMainEnv(withToken({ ...(macSdk.loginEnv() ?? {}), TALOS_APP_HOME: home }), c.env),
+      buildMainEnv(dropTokenEnv({ ...(macSdk.loginEnv() ?? {}), TALOS_APP_HOME: home }), c.env),
     )
     return list === null ? undefined : list.some((e) => e.sessionId === id && e.pid !== null)
   }

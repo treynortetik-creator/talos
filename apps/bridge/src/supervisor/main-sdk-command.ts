@@ -45,7 +45,11 @@ export function answerMainCommand(h: MainCommandHost, active: SdkQuery, text: st
   return h.mcpList.after(active, text, h.mcp.after(active, text, answerSlash(seat, text, { owner: true })))
 }
 
-/** The commands the live query reports, handed to `keep` for the phone (sdk-main-inventory.ts), unless a newer list or another child came first. */
+/**
+ * The commands the live query reports, handed to `keep` for the phone (sdk-main-inventory.ts), unless a newer list or another child
+ * came first. The relay and the phone hold the last list they were sent, so when the fetch fails and this child has `shared` none
+ * yet, the fixed built-ins go out: the list of the child before it must not stay in the picker (#2030).
+ */
 export async function shareMainCommands(
   q: SdkQuery,
   msg: Parameters<typeof commandsOfMessage>[1],
@@ -53,15 +57,17 @@ export async function shareMainCommands(
     current: () => boolean
     wallMs: () => number
     keep: (inventory: SessionInventoryT) => void
+    shared: () => boolean
     audit: (event: string) => void
   },
 ) {
+  const keep = (list: Parameters<typeof inventoryFromSdkCommands>[0]) =>
+    h.keep(inventoryFromSdkCommands(list, new Date(h.wallMs()).toISOString()))
   try {
     const list = await commandsOfMessage(q, msg, (p) => bounded(realClock, p, 15_000))
-    if (!h.current()) return
-    const at = new Date(h.wallMs()).toISOString()
-    h.keep(inventoryFromSdkCommands(list, at))
+    if (h.current()) keep(list)
   } catch {
     h.audit('main_commands_share_failed')
+    if (h.current() && !h.shared()) keep([])
   }
 }

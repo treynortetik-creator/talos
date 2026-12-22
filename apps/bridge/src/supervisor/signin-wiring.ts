@@ -70,6 +70,8 @@ export function signInDriverFor(a: {
   workers: {
     entry(id: string): WorkerEntryT | undefined
     restart(id: string): Promise<void | 'busy'>
+    /** The owner closed or stopped it since it asked for the sign-in (sdk-wiring.ts closedForSignIn). */
+    closed?(id: string): boolean
   }
   audit: (event: string, fields?: Record<string, string>) => void
   /** The Talos home: without a given `startLogins`, a login starts only while its signin-app.json says a phone can take the code. */
@@ -114,12 +116,13 @@ export function signInDriverFor(a: {
       (a.threads() ?? []).filter((t) => a.workers.entry(t.id)?.needs_you?.kind === 'sign in').map((t) => t.id),
     ownerStopped: () => existsSync(a.stoppedFlag),
     ownerActiveAt: () => ownerActiveAt(a.home),
-    // Main starts again quietly (the owner is not told it stopped), the way a new token restarts it (oauth-token.ts TokenRestart)
+    // Main starts again quietly (the owner is not told it stopped)
     restartMain: async () => {
       if (a.main.status().phase !== 'stopped') await a.main.stop({ quiet: true })
       if (!existsSync(a.stoppedFlag)) await a.main.start()
     },
     restartThread: (id) => a.workers.restart(id),
+    ...(a.workers.closed ? { threadClosed: (id: string) => a.workers.closed?.(id) === true } : {}),
     audit: a.audit,
     // the owner sees the thread line and the tray's `main=signin`; this records why no restart followed
     tell: (what) => a.audit(what),

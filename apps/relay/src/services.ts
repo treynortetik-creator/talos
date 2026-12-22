@@ -25,6 +25,8 @@ export interface AppFrameContext {
   /** The object exactly as parsed from the wire (signatures are over this, never over a zod-parsed value). */
   raw: Record<string, unknown>
   reply(frame: Record<string, unknown>): void
+  /** The handler did not apply this frame because its precondition no longer holds: the hub acks it but neither stores nor fans it out. */
+  skipStore(): void
 }
 export interface BridgeFrameContext {
   keyId: string
@@ -113,7 +115,7 @@ export interface PushService {
    * or card: a phone that registered a grant gets it sealed to that phone's key, and a browser reply push gets a one-line,
    * redacted preview of it (unless the owner turned that off), encrypted to the browser. It never goes into an APNs alert or a log. What it resolves to is the implementation's (CorePush says how many sends were accepted).
    */
-  notify(intent: PushIntent, opts?: { rich?: RichPushInput }): Promise<unknown>
+  notify(intent: PushIntent, opts?: { rich?: RichPushInput; events?: readonly string[] }): Promise<unknown>
 }
 
 export interface MediaStore {

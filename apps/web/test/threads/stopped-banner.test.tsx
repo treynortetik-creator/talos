@@ -51,3 +51,33 @@ describe('the stopped banner', () => {
     expect(screen.queryByTestId('stopped-banner')).toBeNull()
   })
 })
+
+describe('the disconnected banner', () => {
+  const down = (restart_helper: boolean) => {
+    const c = setup()
+    c.store.setState((s) => ({
+      connection: 'online',
+      presence: {
+        ...s.presence,
+        bridge_online: false,
+        last_seen: new Date().toISOString(),
+        ...(restart_helper ? { restart_helper } : {}),
+      },
+    }))
+    renderWith(<Banners />, c)
+  }
+  it('with the Mac on, it says the agent is disconnected and links to the restart, never that the Mac is offline', async () => {
+    down(true)
+    const banner = await screen.findByTestId('mac-banner')
+    expect(banner.textContent).toContain('Your agent is disconnected')
+    expect(banner.textContent).not.toContain('offline')
+    expect(screen.getByRole('link', { name: 'Restart' }).getAttribute('href')).toBe(
+      '/settings/agent-threads?section=agent',
+    )
+  })
+  it('with the Mac off, it says so and offers no restart', async () => {
+    down(false)
+    expect((await screen.findByTestId('mac-banner')).textContent).toContain('offline')
+    expect(screen.queryByRole('link', { name: 'Restart' })).toBeNull()
+  })
+})

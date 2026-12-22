@@ -99,7 +99,7 @@ const input = (home: string, folder: string) => ({
   talosHome: home,
   userHome: '/home/alex',
   folder,
-  platform: 'linux' as const,
+  platform: 'darwin' as const,
 })
 
 describe('1. Main’s hook and script files in its own folder cannot be replaced', () => {

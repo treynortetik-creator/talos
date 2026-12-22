@@ -32,6 +32,11 @@ function formatter(zone: string): Intl.DateTimeFormat | undefined {
 
 const pad = (n: number, w = 2) => String(Math.abs(n)).padStart(w, '0')
 
+/** The zone `local_time` is written in: the one in Settings, or the Mac's when that is unset or unknown. */
+export function noteZone(zone: string | undefined): string {
+  return zone && formatter(zone) ? zone : systemZone()
+}
+
 /** ISO 8601 with offset in `zone`; an unset or unknown zone uses the Mac's. Undefined when `iso` is not a time. */
 export function localTime(iso: string, zone: string | undefined): string | undefined {
   const ms = Date.parse(iso)

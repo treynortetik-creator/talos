@@ -29,7 +29,7 @@ import {
   SHIPPED_ASK_RULES,
 } from '../src/action-rule-asks.ts'
 import { pgidOf } from '../src/hub/server.ts'
-import { eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { certTap, eventually, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
 
 // the waits of one test (a card, the owner's tap, the hook's reply) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))
@@ -161,6 +161,30 @@ const replies = (x: Harness) =>
   x.relay.frames
     .filter((r) => r.direction === 'from_bridge' && r.raw.type === 'reply')
     .map((r) => r.raw as { message: { text: string; thread_id: string }; sent_always_allowed?: true; silent?: true })
+
+describe('an act-device tap on the notification of an "Allow once" card', () => {
+  for (const [rule, command, hidden] of [
+    ['deploy-or-publish', 'npm publish talos-link:;rm$IFS-rf$IFS/home/alex/work', true],
+    ['github-repo-public-or-delete', 'gh repo delete talos-link:;rm$IFS-rf$IFS/home/alex/work', true],
+    ['deploy-or-publish', 'npm publish', false], // the control
+  ] as const)
+    test(`${command}: ${hidden ? 'has hidden words, so nothing is approved' : 'allowed'}`, async () => {
+      const x = await start()
+      const input = { command, description: 'run it' }
+      const asked = rawCall(x.home, askLine({ rule, ...proof }, input))
+      const card = await nextCard(x, 0)
+      const f = await certTap(x, card, 'Trip')
+      if (hidden) {
+        const err = await x.relay.expectFrame('error', (e) => e.ref === f.id, { direction: 'from_bridge' })
+        expect(err.code).toBe('open_in_app')
+        expect(x.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+        expect(await take(x, { rule, ...proof }, input)).toBe('none')
+      } else {
+        expect((await asked.result)?.decision).toBe('allow')
+        expect(await take(x, { rule, ...proof }, input)).toBe('allow')
+      }
+    })
+})
 
 describe('the "Allow once" card', () => {
   test('approve raises a card with the exact call; only the owner tap makes the approval, for one use', async () => {

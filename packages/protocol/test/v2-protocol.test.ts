@@ -364,6 +364,11 @@ describe('fts-query.ts against a real FTS5', () => {
     expect(buildFtsQuery('-party').match).toBeNull()
     expect(buildFtsQuery('   ').match).toBeNull()
   })
+  it('an emoji alone is left out of MATCH and never takes the last-word prefix from a word', () => {
+    for (const q of ['rel 👍', '👍 rel', 'rel -👍', '👍 🎉 rel ❤️ ©']) expect(buildFtsQuery(q).match, q).toBe('"rel"*')
+    expect(buildFtsQuery('👍🏿 🇯🇵')).toEqual({ match: null, terms: [] })
+    expect(buildFtsQuery('rel👍').match).toBe('"rel👍"*')
+  })
   it('operators and syntax typed by the owner are literal or dropped, never an FTS5 error', () => {
     for (const q of ['NEAR(the thing)', '"', '""', '-', 'a OR b', 'text:release', 'x*', '^start', 'a AND', '(', 'NOT'])
       expect(() => match(q), q).not.toThrow()

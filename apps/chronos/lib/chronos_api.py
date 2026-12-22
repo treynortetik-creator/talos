@@ -37,8 +37,10 @@ def _strip_controls(s):
 def _trim_bytes(b, limit):
     if len(b) <= limit:
         return b.decode("utf-8", "replace"), False
-    cut = b[:limit]
-    return cut.decode("utf-8", "ignore"), True
+    # decode with "replace" first: "ignore" would drop invalid bytes and leave the text far under the limit, so a reader who
+    # tells a cut from a whole text by its length (the schedule card does, for a guard) would be told it is whole
+    text = b[:limit].decode("utf-8", "replace").encode("utf-8")
+    return text[:limit].decode("utf-8", "ignore"), True
 
 
 def _last_run(cfg, jid, rows=None):

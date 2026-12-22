@@ -1,9 +1,9 @@
 // gate-reads: apps/chronos/* scripts/*
 // apps/chronos/install.sh on a Mac (stubs: uname, plutil, a launchctl that remembers what is loaded): a distinct exit code for each
 // way it can fail (documented in its header), and a failed load leaves nothing loaded and nothing launchd would load at the next
-// login. Linux keeps its codes.
+// login. Any other system is refused (exit 1).
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { t as scaled } from '../packages/testkit/src/time-factor.ts'
@@ -92,13 +92,13 @@ describe('apps/chronos/install.sh: exit codes and a failed load leaves nothing b
     scaled(120_000),
   )
 
-  it('Linux keeps its behaviour: python missing is exit 1, and a stand-in python is not used', () => {
+  it('a computer that is not a Mac is refused with exit 1 and nothing is written', () => {
     const sb = macSandbox()
     put(sb, 'uname', 'echo Linux')
-    rmSync(join(sb.bin, 'python3'))
-    const r = chronos(sb, [], { CHRONOS_PYTHON: which('python3') as string })
+    const r = chronos(sb)
     expect(r.code, r.out).toBe(1)
-    expect(r.out).toContain('sudo apt install python3')
+    expect(r.out).toContain('Chronos runs on macOS only.')
+    expect(existsSync(join(sb.home, '.config', 'chronos'))).toBe(false)
   })
 })
 

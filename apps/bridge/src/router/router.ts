@@ -25,7 +25,7 @@ import { BridgeStopping, isStopping } from '../stopping.ts'
 import { noteHandOver, pointBefore, waitForRestore, workerFolder } from '../undo/route-point.ts'
 import { dropWake, keepWake, recheckWake } from '../wake-me/drop.ts'
 import { WakeMeStore } from '../wake-me/store.ts'
-import { deadlineWhy, syncWaitLines } from '../worker/busy-line.ts'
+import { deadlineWhy, offerReason, syncWaitLines } from '../worker/busy-line.ts'
 import { WorkersReader, writeControl } from '../worker/files.ts'
 import {
   cleanHandoffText,
@@ -39,6 +39,7 @@ import {
 import { placeFilesInInbox } from '../worker/inbox.ts'
 import { type RouteRow, SupersededByMain, WorkerStore } from '../worker/store.ts'
 import { settleWorkingRows, startRow } from '../worker/working-row.ts'
+import { CLAIM_RETRY_MS, claimWithRow } from './claim-late.ts'
 import { noteMainHandled } from './deaf.ts'
 import { logLateFallback, logThreadFallback } from './fallback-log.ts'
 import { type Asked, fleetFallbackLine, postFallbackNotice } from './fallback-notice.ts'
@@ -523,7 +524,7 @@ export class ThreadRouter {
       this.offers.park(row, entry?.state === 'failed' ? codeReason(failureReason(entry)) : deadlineWhy(entry))
       return
     }
-    if (!this.claimLate(row.message_id)) return // the worker got it
+    if (!this.claimLate(row.message_id)) return // the worker got it, or it is armed again
     const reason: ErrorCodeT = entry?.state === 'failed' ? failureReason(entry) : 'worker_unavailable'
     logLateFallback(this.ctx, row, reason, this.workers.read(), this.workerFeatures)
     await this.fallbackLate(row.notification, row.thread_id, reason, row.message_id)
@@ -531,29 +532,28 @@ export class ThreadRouter {
 
   /**
    * Claims the message for main; true when this call took the claim, which is then given back if the bridge stops first.
-   * INVARIANT: a main claim on a routed message (one with a worker_routes row) that has no main_handover row means main has the
-   * message. A claim for a routed message is therefore only taken through `claimLate`, which writes the row in the same
-   * synchronous step; a crash after it leaves the row, and `resume` repeats the hand-over. A message with no route row
-   * (`routeFallback`) is claimed after its emit and is at-least-once: a replay that finds the claim emits again.
+   * INVARIANT: a main claim on a routed message (one with a worker_routes row) that has neither a main_handover row nor a stamped
+   * offer (`taken_at`) means main has the message. A claim for a routed message is therefore only taken through `claimLate`, which
+   * writes the row in the same transaction (`withRow`); a crash after it leaves the row, and `resume` repeats the hand-over. A message
+   * with no route row (`routeFallback`) is claimed after its emit and is at-least-once: a replay that finds the claim emits again.
    */
-  private claimForMain(messageId: string): boolean {
+  private claimForMain(messageId: string, withRow = false): boolean {
     if (this.ctx.closing) return false // `close()` already gave the claims back; a new one would never be
-    const took = this.store.claim(messageId, 'main', this.ctx.clock.now())
+    const now = this.ctx.clock.now()
+    const took = withRow ? this.store.claimMainHandover(messageId, now) : this.store.claim(messageId, 'main', now)
     if (took) this.claiming.add(messageId)
     return took
   }
 
-  /** `claimForMain` for a message that has a route row: the hand-over intent row is written at once, before any await. */
+  /** `claimForMain` for a message that has a route row, with its hand-over row (claim-late.ts: what a refused write does). */
   private claimLate(messageId: string): boolean {
-    if (!this.claimForMain(messageId)) return false
-    const t = this.timers.get(messageId) // its deadline has nothing left to do
-    if (t !== undefined) this.ctx.clock.clearTimeout(t)
-    this.timers.delete(messageId)
-    try {
-      this.store.beginMainHandover(messageId, this.ctx.clock.now())
-    } catch (e) {
-      this.ctx.log.warn('main hand-over not recorded', { error: (e as Error).message })
+    const claim = (withRow: boolean) => this.claimForMain(messageId, withRow)
+    const retry = (row: RouteRow) => {
+      this.forget(messageId)
+      this.arm(row, CLAIM_RETRY_MS)
     }
+    if (!claimWithRow(this, messageId, claim, retry)) return false
+    this.forget(messageId) // its deadline has nothing left to do
     this.syncLines() // nothing waits for that message now
     return true
   }
@@ -561,17 +561,17 @@ export class ThreadRouter {
   /**
    * A claim for main that was refused. Stopping: nothing was decided, so the frame is not marked done (BridgeStopping, as every
    * other stop refusal) and the replay decides. Otherwise main or a worker holds it: main has it, or its intent row and
-   * `resume` own it, or the worker does; the frame is done and nothing is handed over again.
+   * `resume` own it, or the worker does; the frame is done and nothing is handed over again. Claimed by nobody: the claim could
+   * not be written, and the route row keeps the message for the next try (`claimLate`).
    */
   private notHandedOver(messageId: string, thread: string): void {
     if (this.ctx.closing) {
       this.ctx.log.info('routed message seen again, not handed over: stopping', { thread })
       throw new BridgeStopping()
     }
-    this.ctx.log.info('routed message seen again, not handed over', {
-      thread,
-      reason: `already claimed by ${this.store.claimedBy(messageId) ?? 'main'}`,
-    })
+    const by = this.store.claimedBy(messageId)
+    const reason = by ? `already claimed by ${by}` : 'the claim could not be written, tried again soon'
+    this.ctx.log.info('routed message seen again, not handed over', { thread, reason })
   }
 
   /**
@@ -665,7 +665,7 @@ export class ThreadRouter {
       ...(files ? { held_files: true } : {}),
     }
     if (!this.store.addRoute(row, supersedes)) return this.replaySeen(n, messageId) // (a Retry copy retires its original in the same step)
-    this.offers.park(row, files && why === undefined ? 'files' : (why ?? codeReason(reason)))
+    this.offers.park(row, why ?? (files ? 'files' : offerReason(this.workers.read(), lead, codeReason(reason))))
   }
 
   /**
@@ -743,7 +743,7 @@ export class ThreadRouter {
   private releaseGone() {
     for (const [row, reason] of this.gone.rows(this.ctx, this.store, this.workers.read())) {
       if (parkable(row.notification)) {
-        this.offers.park(row, codeReason(reason))
+        this.offers.park(row, offerReason(this.workers.read(), row.thread_id, codeReason(reason)))
         continue
       }
       if (!this.claimLate(row.message_id)) continue

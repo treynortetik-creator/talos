@@ -272,6 +272,23 @@ describe('HomeScreen', () => {
     expect(marks).toEqual([])
   })
 
+  it.each([
+    ['with unread replies', 2],
+    ['with none', 0],
+  ])('Mark done on a needs-you thread %s takes it off Home and names the mark it was made on', async (_n, unread) => {
+    const client = setup()
+    const st = status('general', 'needs_you')
+    client.store.setState((s) => ({ ...s, cards: [], unread: { general: unread }, statuses: { general: st } }))
+    const done = vi.spyOn(client, 'markThreadDone')
+    renderWith(<HomeScreen />, client)
+    expect(screen.getByRole('tab', { name: 'Needs you (1)' })).toBeTruthy()
+    await userEvent.click(screen.getByRole('button', { name: /More actions for General/ }))
+    await userEvent.click(screen.getByRole('button', { name: 'Mark done' }))
+    expect(done.mock.calls).toEqual([['general', st.since]])
+    expect(screen.getByRole('tab', { name: 'Needs you (0)' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /More actions for General/ })).toBeNull()
+  })
+
   it('Mark done on a snoozed inbox item offers Undo, and Undo brings the snooze back (audit D35)', async () => {
     const until = new Date(Date.now() + 3 * 3600_000).toISOString()
     const item = makeItem({ title: 'Snoozed mail', state: 'snoozed', snooze_until: until })

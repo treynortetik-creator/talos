@@ -84,5 +84,7 @@ sub start >/dev/null
 top status | grep -q '"in_progress"' && ok "start in a subfolder: the agent root reports in_progress" || bad "agent root says: $(top status)"
 [ -e "$B/memory/projects/example/.agent-state" ] && bad "state was written inside the subfolder" || ok "no .agent-state in the subfolder"
 
+# ---- the offer is made twice at most (#2241) ----
+out="$(python3 -I "$KIT/scripts/tests/test_setup_offer.py" 2>&1)" && ok "the offer comes back once after a week, then never again" || bad "setup offer unit tests failed: $(tail -5 <<<"$out")"
 echo; echo "onboarding: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -71,6 +71,8 @@ beforeEach(() => {
   __resetAudioForTests()
   playCalls = 0
   pauseCalls = 0
+  // the relay no longer holds the file: the probe a load error makes answers 410, which is what makes the app ask the Mac
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 410 }))
   // `paused` is honest: false from play() to pause(). A stub that left it true would hide a system pause that came before its event.
   const going = new WeakSet<HTMLMediaElement>()
   vi.spyOn(HTMLMediaElement.prototype, 'paused', 'get').mockImplementation(function (this: HTMLMediaElement) {
@@ -124,6 +126,12 @@ function media(duration: number, at = 0) {
     pos: () => clock.t,
   }
 }
+
+/** Lets the relay probe a load error makes finish. */
+const settle = () =>
+  act(async () => {
+    for (let i = 0; i < 5; i++) await Promise.resolve()
+  })
 
 function stubClient() {
   const asked: string[] = []
@@ -421,7 +429,7 @@ describe('lock screen and audio route', () => {
 })
 
 describe('a load error', () => {
-  it('reaches the mounted row (the rehydrate asks the Mac) and the new URL reloads the dock at the same spot', () => {
+  it('reaches the mounted row (the rehydrate asks the Mac) and the new URL reloads the dock at the same spot', async () => {
     const a = att()
     const c = stubClient()
     const frames: Array<(f: { media_id: string }) => void> = []
@@ -438,6 +446,7 @@ describe('a load error', () => {
     m.meta()
     m.at(42)
     m.error()
+    await settle()
     expect(c.asked).toEqual([a.media_id])
     expect(screen.getByTestId('media-fetching')).toBeTruthy()
     expect(getAudioState().failed).toBe(true)
@@ -453,7 +462,7 @@ describe('a load error', () => {
     expect(m.pos()).toBe(42)
   })
 
-  it('a failed load with no row mounted is remembered; a row that mounts starts the rehydrate', () => {
+  it('a failed load with no row mounted is remembered; a row that mounts starts the rehydrate', async () => {
     const a = att()
     const { client, asked } = stubClient()
     audioPlayer.open(item(a, 'm_1'), src(a))
@@ -461,6 +470,7 @@ describe('a load error', () => {
     expect(getAudioState().failed).toBe(true)
     expect(asked).toEqual([])
     render(<Row a={a} id="m_1" client={client} />)
+    await settle()
     expect(asked).toEqual([a.media_id])
   })
 })
@@ -522,12 +532,13 @@ describe('what the owner can see and what stays right on iOS', () => {
     expect(probe.hasAttribute('src')).toBe(false) // released, not just detached
   })
 
-  it('a probe that errors starts the rehydrate once, and a new URL probes again', () => {
+  it('a probe that errors starts the rehydrate once, and a new URL probes again', async () => {
     const a = att()
     const { client, asked } = stubClient()
     const r = render(<Row a={a} id="m_1" client={client} />)
     const probe = r.container.querySelector('audio[data-probe]') as HTMLAudioElement
     fireEvent.error(probe)
+    await settle()
     expect(asked).toEqual([a.media_id])
     expect(r.container.querySelector('audio[data-probe]')).toBeNull()
   })

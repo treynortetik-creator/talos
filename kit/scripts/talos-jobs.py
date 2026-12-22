@@ -843,8 +843,39 @@ def cmd_hook_add(a):
     return 0
 
 
+def _talos_hook_paths(extra):
+    """The hook paths of a Talos Chronos: the recorded one, the runtime copy, any --chronos-dir given, and ~/.local/share/chronos
+    only when the recorded checkout runs from there (install.sh's PREV_RUNTIME). Otherwise that folder can be the owner's own."""
+    cfg_home = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    dirs = list(extra or [])
+    try:
+        with open(os.path.join(cfg_home, "talos", "chronos-dir"), encoding="utf-8") as fh:
+            recorded = fh.readline().strip()
+    except OSError:
+        recorded = ""
+    dirs.append(recorded)
+    homes = (os.path.expanduser("~"), os.path.realpath(os.path.expanduser("~")))
+    if recorded.startswith(tuple(os.path.join(h, d, "") for h in homes for d in ("Desktop", "Documents", "Downloads"))):
+        dirs.append(os.path.expanduser("~/.local/share/chronos"))
+    dirs.append(os.path.join(os.environ.get("TALOS_VENDOR_DIR") or os.path.expanduser("~/.local/share/talos"), "chronos"))
+    return {os.path.join(os.path.abspath(os.path.expanduser(d)), "hooks", HOOK_MARK) for d in dirs if d}
+
+
+def _is_written_by_hook_add(cmd):
+    """True when the whole command is one hook_command wrote (today's form or the older one), whatever Chronos it names."""
+    m = re.match(r'f="([^"]*/hooks/%s)"; ' % re.escape(HOOK_MARK), cmd)
+    return bool(m) and cmd in (hook_command(m.group(1)), OLD_HOOK_COMMAND % m.group(1))
+
+
 def cmd_hook_remove(a):
     sp = _settings_path(a.agent_dir)
+    ours = [re.compile(r"(?:^|[^\w./~-])" + re.escape(p)) for p in _talos_hook_paths(a.chronos_dir)]
+
+    def is_ours(h):
+        cmd = str(h.get("command", ""))
+        return _is_written_by_hook_add(cmd) or any(r.search(cmd) for r in ours)
+
+    foreign = 0
     if not os.path.exists(sp):
         return 0
     try:
@@ -855,7 +886,8 @@ def cmd_hook_remove(a):
     entries = (cfg.get("hooks") or {}).get("SessionStart") or []
     kept, dropped = [], 0
     for e in entries:
-        hs = [h for h in (e.get("hooks") or []) if HOOK_MARK not in str(h.get("command", ""))]
+        hs = [h for h in (e.get("hooks") or []) if not is_ours(h)]
+        foreign += sum(1 for h in hs if HOOK_MARK in str(h.get("command", "")))
         if len(hs) != len(e.get("hooks") or []):
             dropped += 1
         if hs:
@@ -870,6 +902,8 @@ def cmd_hook_remove(a):
             fh.write("\n")
         os.replace(tmp, sp)
         print("  removed the Chronos SessionStart hook from %s" % sp)
+    if foreign:
+        print("  left %d Chronos session hook(s) in %s: they do not match one Talos added. Remove by hand if you do not want them." % (foreign, sp))
     return 0
 
 
@@ -921,6 +955,8 @@ def main(argv):
                    help="an old Talos Chronos folder (the recorded one, the older clone) whose hook path may be swapped for this one")
     p = sub.add_parser("hook-remove")
     p.add_argument("--agent-dir", required=True)
+    p.add_argument("--chronos-dir", action="append", default=[],
+                   help="another Talos Chronos folder whose hook may be removed (the recorded one and the runtime copy are always included)")
 
     a = ap.parse_args(argv)
     if not a.cmd:

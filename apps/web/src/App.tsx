@@ -1,4 +1,3 @@
-import { ThreadId } from '@talos-app/protocol'
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router'
 import type { StoreApi } from 'zustand/vanilla'
@@ -17,6 +16,7 @@ import { HELP_PATH } from './features/help/path.ts'
 import { JoinInvitePage } from './features/onboarding/JoinInvitePage.tsx'
 import { RouteTracker } from './features/problems/routes.ts'
 import { refreshNativeOnOpen, startNativeResume } from './features/pwa/nativePush.ts'
+import { PushRefRoute } from './features/pwa/PushRefRoute.tsx'
 import { resubscribeOnOpen } from './features/pwa/push.ts'
 import { registerServiceWorker } from './features/pwa/register.ts'
 import { DriveScreen, HomeScreen, MemoryScreen, SearchScreen, ShareScreen } from './features/registry.ts'
@@ -28,7 +28,6 @@ import { PdfRoute } from './features/threads/PdfPreview.tsx'
 import { ThreadScreen, ThreadView } from './features/threads/ThreadScreen.tsx'
 import { ClientProvider, type TalosClient, useTalos, useTalosClient } from './lib/client.ts'
 import { type ConnectionMeta, createMetaStore, MetaProvider } from './lib/connectionMeta.ts'
-import { createHttp } from './lib/http.ts'
 import { WAKE_PROBE_MS } from './lib/socket-constants.ts'
 import type { SocketClient } from './lib/socketClient.ts'
 import type { Storage } from './lib/storage.ts'
@@ -290,25 +289,6 @@ function CardScreen({ id }: { id: string }) {
       </div>
     )
   return <ThreadView key={card.thread_id} threadId={card.thread_id} highlightCard={id} />
-}
-
-/** `/open/<ref>`: where an iPhone notification for a named thread lands. Apple only ever saw the opaque reference; the
- *  signed-in app asks the relay what it means, then goes there. Anything that does not resolve goes to the start page. */
-function PushRefRoute() {
-  const { ref = '' } = useParams()
-  const nav = useNavigate()
-  useEffect(() => {
-    let live = true
-    void createHttp()
-      .get<{ thread_id?: string }>(`/api/push/ref/${encodeURIComponent(ref)}`)
-      .then((r) => ThreadId.safeParse(r.thread_id))
-      .then((t) => live && nav(t.success ? `/t/${t.data}` : '/', { replace: true }))
-      .catch(() => live && nav('/', { replace: true }))
-    return () => {
-      live = false
-    }
-  }, [ref, nav])
-  return <div className="p-6 text-text-2">Opening…</div>
 }
 
 /** CC-C3: subscribes the session store at the root so `ready` and the state frames are never missed. */

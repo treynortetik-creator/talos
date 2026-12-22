@@ -1,9 +1,11 @@
 // A bridge that another bridge replaced (close 4409) is not lost for good: once the other one is gone it takes its place again.
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { join } from 'node:path'
-import { FakeBridge, fakeClock } from '@talos-app/testkit'
+import { FakeBridge, fakeClock, t } from '@talos-app/testkit'
 import { readStatusFile } from '../src/status-file.ts'
-import { advanceSteps, type Harness, startHarness, waitFor } from './helpers.ts'
+import { advanceSteps, type Harness, startHarness, waitFor, waitReconnect } from './helpers.ts'
+
+setDefaultTimeout(t(40_000))
 
 let h: Harness
 let other: FakeBridge | undefined
@@ -32,7 +34,8 @@ describe('a bridge replaced by another one', () => {
     await other.close() // the other bridge exits
     await waitFor(() => !h.relay.bridgeConnected, 4000, 'the relay to see the other bridge go')
     await advanceSteps(clock, 10 * 60_000, 30_000)
-    await waitFor(() => h.bridge.client?.connected === true, 4000, 'the first bridge to be back')
+    // the first bridge was down before the jump, so advanceSteps does not wait for it: its next ask may still be on the clock
+    await waitReconnect(clock, () => h.bridge.client?.connected === true)
     expect(h.relay.bridgeConnected).toBe(true)
 
     // it is live again, not a half-restored process: an owner message reaches the agent and a reply goes out
@@ -51,7 +54,7 @@ describe('a bridge replaced by another one', () => {
       'status.json to say live again',
     )
     expect((h.bridge.ctx.problems as unknown as { timer: unknown }).timer).not.toBeNull()
-  }, 30_000)
+  })
 
   test('against a relay that cannot take a standby hello it stays down instead of replacing the live bridge', async () => {
     const clock = fakeClock(new Date().toISOString())

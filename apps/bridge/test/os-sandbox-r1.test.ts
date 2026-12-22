@@ -104,7 +104,7 @@ describe('R1-1: only a short list of sandbox keys may be set in a settings file 
   })
   test('our own block turns the Apple-events and weaker-network switches off', () => {
     const w = world()
-    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'linux' })
+    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'darwin' })
     expect(p.sandbox).toMatchObject({
       allowAppleEvents: false,
       enableWeakerNetworkIsolation: false,
@@ -191,7 +191,7 @@ describe('R1-5: a config.json that cannot be read keeps the last known state of 
       talosHome: w.home,
       userHome: w.userHome,
       folder: w.folder,
-      platform: 'linux',
+      platform: 'darwin',
       trusted: null,
     })
     const deny = pieces.sandbox.filesystem.denyWrite

@@ -29,8 +29,6 @@ PYBIN="$(ch_find_py)" || { echo "chronos: no python3 to run (neither TALOS_PYTHO
 ENVOUT="$(ch_step 60 env "$PYBIN" "$DIR/chronos" env)" || { echo "chronos: cannot read config" >&2; exit 0; }
 eval "$ENVOUT"
 mkdir -p "$CH_STATE" "$CH_LOGS" "$CH_HOME"
-# a tick that systemd started proves the timer is on (the installer's "deferred" marker meant it could not turn it on): the marker goes
-[ -z "${INVOCATION_ID:-}" ] || rm -f "$HOME/.chronos/timer-deferred" 2>/dev/null
 DRY="${CHRONOS_DRYRUN:-}"
 PREV_BEAT=""; [ -f "$CH_HOME/chronos.beat" ] && PREV_BEAT="$(head -c 40 "$CH_HOME/chronos.beat" | tr -d '\n')"
 [ -z "$DRY" ] && { if [ -n "${CHRONOS_NOW:-}" ]; then echo "$CHRONOS_NOW" > "$CH_HOME/chronos.beat"; else date "+%Y-%m-%dT%H:%M:%S%z" > "$CH_HOME/chronos.beat"; fi; }   # with the offset (-0400): elapsed time is measured on the absolute timeline

@@ -1,5 +1,7 @@
 // K5c: the agent's identity (name, owner name, timezone, quiet hours) comes from the app's settings via the kit's
 // session-start hook, not from text baked into CLAUDE.md. Fictional data only.
+// gate-reads: kit/hooks/session-start.py kit/hooks/_talos_session.py examples/config.default.json
+// gate-reads: packages/protocol/src/config.ts packages/protocol/src/settings-table.ts
 import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
@@ -9,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -17,6 +20,7 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
+import { AgentConfig, SETTINGS_TABLE } from '../packages/protocol/src/index.ts'
 import { ROOT } from './size-report.ts'
 
 const base = mkdtempSync(join(tmpdir(), 'k5c-'))
@@ -82,6 +86,22 @@ describe('session-start identity block', () => {
     expect(ctx).toContain('Your name: Ada')
     expect(ctx).not.toContain('Quiet hours')
     expect(ctx).not.toContain("owner's name")
+  })
+
+  // The hook keeps its own copy of the default owner name; these fail if the app's default ever changes without it.
+  it("the shipped default config does not name the owner: the default is not the owner's name", () => {
+    const { code, ctx } = run(readFileSync(join(ROOT, 'examples/config.default.json'), 'utf8'))
+    expect(code).toBe(0)
+    expect(ctx).toContain('Your name: Talos')
+    expect(ctx).not.toContain("The owner's name:")
+  })
+
+  it("leaves out the app's own default, as the schema and the settings table write it", () => {
+    const schemaDefault = AgentConfig.shape.owner.parse({}).display_name
+    expect(SETTINGS_TABLE['owner.display_name'].default).toBe(schemaDefault)
+    const { ctx } = run(JSON.stringify({ ...full, owner: { display_name: schemaDefault } }))
+    expect(ctx).toContain('Your name: Ada')
+    expect(ctx).not.toContain("The owner's name:")
   })
 
   it('prints nothing and exits 0 for a missing config', () => {

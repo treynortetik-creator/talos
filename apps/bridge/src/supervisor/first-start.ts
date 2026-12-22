@@ -23,7 +23,18 @@ import {
 } from '@talos-app/protocol'
 import { readDialog } from './dialog-reader.ts'
 import type { MainStateExtras, MainWaitingKind } from './main-state.ts'
-import { classify, clean, decideAutoConfirm, inputBox, liveDevChannels, liveDialog, STRINGS } from './screen.ts'
+import {
+  classify,
+  claudeIsReady,
+  clean,
+  decideAutoConfirm,
+  inputBox,
+  liveDevChannels,
+  liveDialog,
+  notLoggedIn,
+  STRINGS,
+  tokenRefused,
+} from './screen.ts'
 
 export const FIRST_START = {
   themeTitle: 'Choose the text style that looks best with your terminal',
@@ -244,7 +255,7 @@ export type FirstStartState = {
   answered: Set<AnsweredKind>
   moves: Map<AnsweredKind, number>
   extras: MainStateExtras
-  /** Claude Code's last answer on screen is a 401: the token was refused (oauth-token.ts tokenRefused). */
+  /** Claude Code's last answer on screen is a 401: the token was refused (screen.ts tokenRefused). */
   refused?: boolean
   /** first_start_signin was written for this start (it is said once per start). */
   signinSaid?: boolean
@@ -402,25 +413,15 @@ export async function firstStartStep(
 /**
  * The sign-in state of this start's screen, noted on `f`: a 401 answer row counts while it is Main's latest answer and its input
  * box is up, at any time in a start (a token expired or revoked mid-session is reported, never left silent). A reply that writes
- * the same words reads the same: that costs an amber tray until the next answer, and a restart only on a NEW token from the tray
- * (TokenRestart). Said once per start in the log (main-state carries it for the tray).
+ * the same words reads the same: that costs an amber tray until the next answer. Said once per start in the log (main-state carries it for the tray).
  */
 export function noteSignin(
   f: { signinSaid?: boolean; refused?: boolean },
   rows: string[],
   audit: (event: string, fields?: Record<string, string>) => void,
-  read: {
-    claudeIsReady: (r: string[]) => boolean
-    tokenRefused: (r: string[]) => boolean
-    notLoggedIn: (r: string[]) => boolean
-  },
 ): void {
   const refused =
-    read.claudeIsReady(rows) && read.tokenRefused(rows)
-      ? 'the token was refused'
-      : read.notLoggedIn(rows)
-        ? 'not logged in'
-        : null
+    claudeIsReady(rows) && tokenRefused(rows) ? 'the token was refused' : notLoggedIn(rows) ? 'not logged in' : null
   if (refused && !f.signinSaid) {
     audit('first_start_signin', { why: refused })
     f.signinSaid = true

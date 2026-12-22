@@ -53,7 +53,7 @@ import {
 import { handOffConversationSeen, handOffSessionId } from './desktop-session-handoff.ts'
 import { firstStartWiring } from './first-start-wiring.ts'
 import { takeLockRecorded } from './helper-record.ts'
-import { buildLaunchEnv, processEnv } from './launch-env.ts'
+import { buildLaunchEnv, dropTokenEnv, processEnv } from './launch-env.ts'
 import { isMacAppHome, readSupervisorConfig } from './main-config.ts'
 import { macMainWiring } from './main-mac-wiring.ts'
 import { mainPaneHost } from './main-pane-host.ts'
@@ -62,10 +62,9 @@ import type { MainStateExtras } from './main-state.ts'
 import { NO_TMUX_LINE } from './no-pane-host.ts'
 import { ownerTeller, viewCommand } from './notices.ts'
 import { systemIdentity } from './proc.ts'
-import { restartActorWiring } from './restart-wiring.ts'
-import { kitAnchor } from './rooted-kit.ts'
+import { restartActorWiring, watchPhoneRestarts } from './restart-wiring.ts'
 import { startSupervisorSdk, superviseHost } from './sdk-mac-host.ts'
-import { makeSdkLink, realClock, restartAfterSignIn } from './sdk-wiring.ts'
+import { closedForSignIn, makeSdkLink, realClock, restartAfterSignIn } from './sdk-wiring.ts'
 import { auditInvoked, auditTo, refusedMoved, refusedSecond, refusedSettings } from './second-owner.ts'
 import type { SignInDriver } from './signin.ts'
 import { SignInDesk } from './signin-desk.ts'
@@ -461,11 +460,8 @@ function updateGovernorOf(home: string): string | null {
   return l.state === 'live' ? l.status.governor : null
 }
 
-/** The release this supervisor runs: its own commit, and the kit's (root's record on a Talos PC, else the sealed release's hook). */
+/** The release this supervisor runs: its own commit, and the kit's (the sealed release's hook). */
 function releaseIdNow(): string {
-  const a = kitAnchor()
-  if ('refused' in a) return `${BRIDGE_COMMIT ?? 'none'}|kit-refused`
-  if (a.mode === 'rooted') return `${BRIDGE_COMMIT ?? 'none'}|${a.version}|${a.sha}`
   const r = releaseHook(kitVendor(process.env))
   return `${BRIDGE_COMMIT ?? 'none'}|${'verified' in r && r.verified ? `${r.verified.hook}|${r.verified.helper ?? ''}${r.verified.state ? `|${Object.values(r.verified.state).join('|')}` : ''}` : 'home'}`
 }
@@ -556,7 +552,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   })
   let lifecycle: WorkerLifecycle | null = null
   let mainExtras: MainStateExtras | undefined
-  const macMain = mac ? macMainWiring(home, userHome, audit, fsw.withToken, listAgents, tellOwner) : undefined
+  const macMain = mac ? macMainWiring(home, userHome, audit, listAgents, tellOwner) : undefined
   const main = new MainRuntime(
     home,
     {
@@ -571,8 +567,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       markConversationSeen: (id) => markConversationSeen(home, id, userHome),
       // built again at every start: an owner who changes a profile and restarts gets the change
       // Main's bridge uses this supervisor's Talos home (it writes the status.json read here), unless the settings name another
-      // the tray's sign-in, read at every start (oauth-token.ts): never logged
-      loginEnv: () => fsw.withToken({ ...(macMain?.login() ?? loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
+      loginEnv: () => dropTokenEnv({ ...(macMain?.login() ?? loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
       ...(macMain ? { macSdk: macMain.macSdk, appAway: macMain.appAway, appSpeaks: macMain.appSpeaks } : {}),
       resolveClaude: (p, e) => resolveOnPath(p, e),
       isDir: isDirectory,
@@ -613,7 +608,6 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     macMain ? { paneGone: macMain.paneGone } : undefined,
   )
   // Thread sessions (P3d2): the manager runs, publishes workers.json (workers_supported: false until P3d3; true only under the sandbox seam) and adopts what a supervisor before it left running; with no dedicated thread it starts nothing.
-  const tokenRestart = fsw.tokenRestart(main, stoppedFlag)
   const loginEnv = new LoginEnvCache(
     () => loginShellEnvAsync(process.env.SHELL || '/bin/bash', processEnv()),
     () => performance.now() / 1000,
@@ -636,6 +630,8 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     loginEnv,
     extras: () => mainExtras,
     pinnedKey: (id) => pairedDevices.pinnedKey(id),
+    reviveBridge: () => main.reviveBridge(),
+    closeBridge: () => main.closeBridge(), // the owner's restart also replaces a frozen or disconnected bridge (#2181)
   })
   // the owner's switch for thread sessions (supervisor.json `workers`): off, every thread goes to Main and none is started
   const workersEnabled = () => launchCfg()?.workers !== false
@@ -667,7 +663,6 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
       configReaders,
       fencedFolders,
       loginEnv,
-      withToken: fsw.withToken,
       resolveOnPath,
       claudeDirOf: mainClaudeDir,
       sessionSaved,
@@ -688,10 +683,11 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
   const workers = {
     entry: (id: string) => workersNow?.file.threads[id],
     restart: (id: string) => restartAfterSignIn(sdkLink, lifecycle, id),
+    closed: (id: string) => closedForSignIn(sdkLink, configReaders.threads(), id),
   }
   signIn = signInDriverFor({
     home,
-    env: () => fsw.withToken({ ...(loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
+    env: () => dropTokenEnv({ ...(loginShellEnv() ?? processEnv()), TALOS_APP_HOME: home }),
     claude: (env) => resolveOnPath(launchCfg()?.claudePath ?? 'auto', env),
     main,
     stoppedFlag,
@@ -758,6 +754,7 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     await quitInOrder({
       stopTimers: () => {
         clearInterval(timer)
+        stopPhoneRestarts()
         signIn?.cancel()
         desk.close()
       },
@@ -772,6 +769,14 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
     done()
   }
   const lockLost = lockWatch(home, io.lockStartOf, audit)
+  const stopPhoneRestarts = watchPhoneRestarts({
+    home,
+    userHome,
+    main,
+    audit,
+    pinnedKey: (id) => pairedDevices.pinnedKey(id),
+    active: () => !stopping && holdsLock(home),
+  })
   const timer = setInterval(async () => {
     if (stopping) return
     try {
@@ -781,7 +786,6 @@ async function runSupervisor(home: string, userHome: string, io: CliIO): Promise
         return
       }
       if (!(await pollControl())) return
-      await tokenRestart.tick()
       sdk.tick() // its own in-flight guard (sdk-wiring.ts): a slow cold start never holds this loop
       await signIn?.tick()
       await desk.tick()

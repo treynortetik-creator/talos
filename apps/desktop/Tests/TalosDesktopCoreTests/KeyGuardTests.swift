@@ -431,6 +431,18 @@ struct KeyGuardTests {
     #expect(KeyGuard.refusal(ansi + ["  Approve this action?"], intent: .box(.empty))?.why == "row_under_box")
   }
 
+  /// Issue 2429, the real pane: the update notice reworded to "/restart to apply" on Talos's own status row left the thread deaf.
+  @Test func theReworkedUpdateNoticeOfIssue2429TakesKeys() throws {
+    let ansi = try Self.capture("real-2429-restart-to-apply/bottom.txt")
+    #expect(ansi.contains { $0.contains("\u{1B}[") }, "control: the escaped copy is the one read")
+    #expect(ansi.contains { $0.contains("/restart to apply") }, "control: the notice is on the pane")
+    for words in ["/restart to apply", "/restart to a…"] {
+      let rows = ansi.map { $0.replacingOccurrences(of: "/restart to apply", with: words) }
+      #expect(KeyGuard.refusal(rows, intent: .box(.empty)) == nil, "\(words)")
+      #expect(DeafWatch.look(rows) == .clear, "\(words)")
+    }
+  }
+
   /// A labelled rule is a rule: 10 or more rule characters, a space, any title, a space and 1-3 rule characters. Nothing looser is.
   @Test func aLabelledRuleIsARuleAndNothingLooserIs() {
     let r = String(repeating: "─", count: 40)
@@ -495,7 +507,7 @@ struct KeyGuardTests {
   /// or format character refused whole. Every vector both ways, and each refused one also refused for the Enter (`box-ours`).
   @Test func unknownStatusPartsAreAllowedOnlyAsTheSharedTableSays() throws {
     let v = try Self.vectors().status_row_vectors.vectors
-    #expect(v.count == 285)
+    #expect(v.count == 298)
     for t in v {
       let above = t.above ?? ["⏺ Done."]
       let rows = above + [Self.rule, "❯ ", Self.rule] + t.rows

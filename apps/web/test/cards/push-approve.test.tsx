@@ -1,5 +1,6 @@
 // Roadmap #2 (c): Approve on a high-risk card's notification approves it once the app opens, with no second tap, and only
 // for a tap iOS delivered (the shell's one-time token), only for the card the notification showed, and only once.
+
 import {
   type AgentConfigT,
   type CardT,
@@ -24,6 +25,7 @@ import {
 } from '../../src/features/cards/pushApprove.ts'
 import type { FakeClient } from '../../src/lib/fakeClient.ts'
 import { onNativePushAction } from '../../src/lib/nativePush.ts'
+import { armed } from '../helpers/arm.ts'
 import { makeCard, renderWith, setup } from './helpers.tsx'
 
 const TOKEN = 'A'.repeat(42) + 'Q'
@@ -380,7 +382,7 @@ describe('one send per tap', () => {
     fakeClock()
     const first = open(card, client)
     // the owner taps the button before the arm delay is up: the card is busy when the arm fires
-    screen.getByRole('button', { name: 'Delete' }).click()
+    armed(screen.getByRole('button', { name: 'Delete' })).click()
     await advance(400)
     expect(armToken(card.id)).toBeUndefined()
     expect(shell.claimApprove).not.toHaveBeenCalled()
@@ -478,7 +480,7 @@ describe('when the page cannot sign, the card stays armed with a clear line', ()
     expect(screen.getByRole('alert').textContent).toMatch(fallback)
     expect(screen.queryByTestId('push-approved')).toBeNull()
     resolve.mockRestore()
-    screen.getByRole('button', { name: 'Delete' }).click()
+    armed(screen.getByRole('button', { name: 'Delete' })).click()
     await waitFor(() => expect(sent(client)).toHaveLength(1))
   })
 })

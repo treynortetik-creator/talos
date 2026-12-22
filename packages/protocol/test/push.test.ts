@@ -241,6 +241,7 @@ describe('session_waiting', () => {
     const p = buildPushPayload({ template: 'session_waiting', count: 3 }, config)
     expect(p.notification.body).toBe('3 sessions are waiting on you')
     expect(p.notification.navigate).toBe('/')
+    // no tag: the next one tells of other sessions, so it must not replace this one at Apple while the phone is offline
     expect(p.notification.tag).toBeUndefined()
   })
 })

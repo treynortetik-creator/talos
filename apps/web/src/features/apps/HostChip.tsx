@@ -6,10 +6,11 @@
 // The main button ignores press, click and Enter/Space for CHIP_ARM_MS after the sheet opens (and again after the
 // visual viewport resizes or scrolls: the iOS keyboard, a pinch), so a tap that was already on its way never sends.
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { ARM_MS, pressRule } from '../../lib/pressArm.ts'
 import { BoxSheet } from './BoxSheet.tsx'
 import type { ChipAnswer } from './host.ts'
 
-export const CHIP_ARM_MS = 600
+export const CHIP_ARM_MS = ARM_MS
 
 export function HostChip({
   kind,
@@ -31,7 +32,6 @@ export function HostChip({
 }) {
   const no = useRef<HTMLButtonElement>(null)
   const shownAt = useRef(performance.now())
-  const downOk = useRef(false)
   const [armed, setArmed] = useState(false)
   const [generation, setGeneration] = useState(0)
 
@@ -58,7 +58,13 @@ export function HostChip({
     }
   }, [rearm])
 
-  const ready = () => armed && performance.now() - shownAt.current >= CHIP_ARM_MS
+  const isArmed = useRef(armed)
+  isArmed.current = armed
+  const [press] = useState(() =>
+    pressRule((lag) =>
+      isArmed.current && performance.now() - lag - shownAt.current >= CHIP_ARM_MS ? shownAt.current : null,
+    ),
+  )
 
   const ids =
     kind === 'message'
@@ -102,19 +108,10 @@ export function HostChip({
           data-testid={ids.main}
           data-armed={armed}
           aria-disabled={!armed}
-          onPointerDown={() => {
-            downOk.current = ready()
-          }}
-          onKeyDown={(e) => {
-            if ((e.key === 'Enter' || e.key === ' ') && !ready()) e.preventDefault()
-          }}
+          onPointerDown={press.down}
+          onKeyDown={press.key}
           onClick={(e) => {
-            // A pointer click needs an armed button on press AND on release; a keyboard click (detail 0) on release.
-            const viaPointer = e.detail > 0
-            const pressed = downOk.current
-            downOk.current = false
-            if (!ready() || (viaPointer && !pressed)) return
-            onDecide('allow')
+            if (press.accept(e)) onDecide('allow')
           }}
           className="min-h-11 rounded-pill border border-line bg-text px-4 text-surface data-[armed=false]:opacity-50"
         >

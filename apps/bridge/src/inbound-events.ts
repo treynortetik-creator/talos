@@ -37,6 +37,7 @@ export const eventsFrames = {
       if (this.isSeen(notifiedId) && had) {
         if (!fileShare(ctx, { ...pending, message: had })) {
           this.inflight.delete(it.frame.id)
+          this.reAsk.ask([it])
           return
         }
         this.done(it, [m.id])
@@ -65,6 +66,7 @@ export const eventsFrames = {
       this.noteHandedOver([notifiedId])
       this.isSeen(notifiedId)
       this.inflight.delete(it.frame.id)
+      this.reAsk.ask([it]) // filing did not work: ask again after a pause, as for any failed hand-over
       return
     }
     this.noteHandedOver([it.frame.id, m.id])

@@ -227,7 +227,10 @@ export interface TalosClient {
   resolveCard(cardId: string, input: CardResolveInput): Promise<void>
   /** RFC 7386 merge patch against the current config rev. Rejects with `config_conflict` / `config_field_forbidden`. */
   patchConfig(patch: Record<string, unknown>): Promise<void>
-  updateInbox(eventId: string, patch: { state?: InboxItemT['state']; snoozeUntil?: string }): Promise<void>
+  updateInbox(
+    eventId: string,
+    patch: { state?: InboxItemT['state']; snoozeUntil?: string; ifState?: InboxItemT['state'] },
+  ): Promise<void>
   /**
    * Marks a thread read through the relay. With `needConnection` it does nothing and returns false when it could not be sent
    * (offline, or this device not pinned yet), so a row cannot look read while the relay still counts it unread. Without it
@@ -239,6 +242,11 @@ export interface TalosClient {
    * sent (offline, or this device is not pinned yet): nothing changes on screen then.
    */
   markThreadUnread(threadId: string): boolean
+  /**
+   * The owner is done with the `needs_you` the agent set on this thread (Mark done on Home). `since` is that status's own,
+   * so a mark the agent sets later is not taken off. Goes from this screen at once, and to the relay now or when it is back.
+   */
+  markThreadDone(threadId: string, since: string): void
   /** Older messages from the relay buffer, or the Mac when beyond it. */
   /**
    * `stale`: the relay wiped the cache window while the request was out, so the page was dropped and the caller should ask

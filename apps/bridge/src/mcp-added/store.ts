@@ -13,6 +13,7 @@ import {
   parseMcpAddedFile,
 } from '@talos-app/protocol'
 import { writeJsonAtomic } from '../fsutil.ts'
+import { readMcpOff, setMcpOff } from '../mcp-off.ts'
 import { readSmallFile } from '../small-file.ts'
 
 /** A list this big is not read: fifty tools of a few KB each are far below it. */
@@ -68,10 +69,28 @@ export function removeMcpServer(home: string, name: string): Change {
   const cur = readAddedMcp(home)
   if (cur.unreadable) return { ok: false, error: MCP_ADDED_WORDING.unreadable }
   if (!cur.servers.some((s) => s.name === name)) return { ok: false, error: MCP_ADDED_WORDING.gone }
-  return save(
+  // A removed tool is no longer off: left in mcp-off.json it would stay listed as a ghost "Off" row (withOffServers) and a tool added
+  // later under the same name would start denied. The off name goes first: if that write fails, the tool is still listed and Remove can
+  // be tried again.
+  const wasOff = readMcpOff(home, () => {}).includes(name)
+  try {
+    if (wasOff) setMcpOff(home, name, false, () => {})
+  } catch {
+    return { ok: false, error: MCP_ADDED_WORDING.saveFailed }
+  }
+  const saved = save(
     home,
     cur.servers.filter((s) => s.name !== name),
   )
+  // the tool is still there, so it stays off
+  if (!saved.ok && wasOff) {
+    try {
+      setMcpOff(home, name, true, () => {})
+    } catch {
+      // the answer already says the save failed
+    }
+  }
+  return saved
 }
 
 const hasValue = (r: Record<string, string>) => Object.values(r).some((v) => v.length > 0 && !/^\$\{[^}]*\}$/.test(v))

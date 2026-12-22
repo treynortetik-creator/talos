@@ -45,14 +45,17 @@ function rig(now = Date.parse('2026-11-13T12:00:00.000Z')) {
   dirs.push(home)
   const audit: Array<[string, Record<string, string> | undefined]> = []
   const posts: Array<[string, string]> = []
+  /** Whether each line of `posts` went out without a push or an unread count. */
+  const quiet: boolean[] = []
   const clock = { now }
   const relay = { outcome: 'sent' as PostOutcome }
   const reader = new WakeReader({
     home,
     audit: (e, f) => audit.push([e, f]),
     wallMs: () => clock.now,
-    post: (t, x) => {
+    post: (t, x, q) => {
       posts.push([t, x])
+      quiet.push(q)
       return Promise.resolve(relay.outcome)
     },
   })
@@ -84,7 +87,7 @@ function rig(now = Date.parse('2026-11-13T12:00:00.000Z')) {
   const state = (id: string) => JSON.parse(readFileSync(join(dir(id), WORKER_FILES.wakeState), 'utf8'))
   const idle = { entry: { state: 'live' } }
   const busy = { entry: { state: 'busy' } }
-  return { home, audit, posts, clock, relay, reader, take, dir, wake, state, idle, busy }
+  return { home, audit, posts, quiet, clock, relay, reader, take, dir, wake, state, idle, busy }
 }
 
 const at = (ms: number) => new Date(ms).toISOString()
@@ -130,6 +133,7 @@ describe('wake reader (supervisor/wake-reader.ts)', () => {
     expect((await x.take('trip', x.idle))?.action).toBe('restart')
     expect(await x.take('trip', x.idle)).toBeNull() // taken: nothing left
     expect(x.posts).toEqual([['trip', "Talos restarted this thread's session (a session control)."]])
+    expect(x.quiet).toEqual([false]) // the owner asked for it
     expect(x.state('trip')).toEqual({ v: 1, taken: [{ at: x.clock.now, action: 'restart' }] })
     x.clock.now += 1000
     x.wake('trip', { at: at(x.clock.now), reason: 'control', action: 'restart' })
@@ -200,6 +204,7 @@ describe('wake reader (supervisor/wake-reader.ts)', () => {
     x.wake('trip', { at: at(x.clock.now), reason: 'governor', action: 'park' })
     expect((await x.take('trip', x.idle))?.action).toBe('park')
     expect(x.posts.map(([, t]) => t)).toEqual(["Talos parked this thread's session (plan limits are close)."])
+    expect(x.quiet).toEqual([true]) // Talos parks every thread at once: no push and no unread count per thread
   })
 })
 

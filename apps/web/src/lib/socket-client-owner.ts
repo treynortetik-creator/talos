@@ -2,6 +2,7 @@
 
 import { newUlid, ownValue, signOwnerFrame } from '@talos-app/protocol'
 import { type CardResolveInput, TalosClientError } from './client.ts'
+import { endNeedsYou } from './endNeedsYou.ts'
 import { APP_REQUEST_SETTLE_MS, CONFIG_APPLY_MS, HISTORY_PAGE, REQUEST_TIMEOUT_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { SocketClient } from './socket-types.ts'
@@ -18,6 +19,7 @@ export function createClientOwner(
   | 'updateInbox'
   | 'markThreadUnread'
   | 'markThreadRead'
+  | 'markThreadDone'
   | 'loadHistory'
   | 'uploadMedia'
   | 'signOwnerFrame'
@@ -114,8 +116,13 @@ export function createClientOwner(
           ...(row.snooze_until ? { snooze_until: row.snooze_until } : {}),
         })
       c.applyInboxPatch(eventId, patch)
+      // This takes the place of a queued change. When that one is what put the item in the state this one waits on (Undo to
+      // unread, then opened), the relay may never have heard it, so this one goes out for both and waits on nothing.
+      const queued = c.inboxQueue.get(eventId)
+      const { ifState, ...plain } = patch
+      const coversQueued = ifState !== undefined && queued?.state === ifState && queued.ifState === undefined
       // Queued, not fire-and-forget: offline, the change would show as done and then revert at the next `ready`.
-      c.inboxQueue.set(eventId, { ...patch })
+      c.inboxQueue.set(eventId, coversQueued ? plain : { ...patch })
       c.inboxSettledIds.delete(eventId)
       const saved = c.saveInboxQueue()
       c.flushInbox()
@@ -146,6 +153,12 @@ export function createClientOwner(
       // would put the count back on a thread the owner has read.
       c.queueRead(threadId, upToSeq, cleared, known)
       return true
+    },
+    markThreadDone(threadId, since) {
+      set((s) => endNeedsYou(s, threadId, since, c.now()))
+      // Queued, not fire-and-forget, as a read mark is: the relay's next `ready` would bring the row back.
+      c.doneQueue.set(threadId, since)
+      c.flushReads()
     },
     async loadHistory(threadId, beforeSeq) {
       if (!c.canSend() || !store.getState().devicePinned) return { hasMore: false, unavailable: 'mac_offline' as const }

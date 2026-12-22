@@ -31,11 +31,17 @@ const CFG = {
   threads: [thread('trip'), thread('garden'), thread('music'), thread('quiet', { notify: 'off' })],
 } as unknown as AgentConfigT
 
-function setup(o: { result?: PushCounts | null; cards?: string[] } = {}) {
+function setup(o: { result?: PushCounts | null; cards?: string[]; card?: { kind: string; minAgo: number } } = {}) {
   const clock = fakeClock(new Date(T0).toISOString())
-  const state = new Map<string, string>()
+  const cards = (o.cards ?? []).map((t) => ({
+    id: `c_${t}`,
+    thread_id: t,
+    kind: o.card?.kind ?? 'generic',
+    created_at: new Date(T0 - (o.card?.minAgo ?? 20) * MIN).toISOString(),
+  }))
+  const state = new Map<string, string>(cards.map((c) => [`card_pushed:${c.id}`, '1']))
   const store = {
-    openCards: () => (o.cards ?? []).map((t) => ({ thread_id: t })),
+    openCards: () => cards,
     getState: (k: string) => state.get(k) ?? null,
     setState: (k: string, v: string) => void state.set(k, v),
     deleteState: (k: string) => void state.delete(k),
@@ -44,7 +50,7 @@ function setup(o: { result?: PushCounts | null; cards?: string[] } = {}) {
   const sent: Array<{ intent: PushIntent; rich?: RichPushInput | undefined }> = []
   let result: PushCounts | null = o.result === undefined ? { sent: 1, ok: 1, native: { sent: 0, ok: 0 } } : o.result
   const push = {
-    async notifyCounted(intent: PushIntent, opts?: { rich?: RichPushInput }) {
+    async notifyCounted(intent: PushIntent, opts?: { rich?: RichPushInput; events?: readonly string[] }) {
       sent.push({ intent, rich: opts?.rich })
       return result
     },
@@ -91,7 +97,7 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(0)
     await look(s, st, 1)
     expect(s.sent.map((x) => x.intent)).toEqual([
-      { template: 'session_waiting', thread_id: 'trip', expires_at: new Date(T0 + MIN + 2 * 60 * MIN).toISOString() },
+      { template: 'session_waiting', thread_id: 'trip', expires_at: new Date(T0 + MIN + 12 * 60 * MIN).toISOString() },
     ])
     await look(s, st, 2)
     await look(s, st, 40)
@@ -143,14 +149,14 @@ describe('SessionWait', () => {
     const st = status([waiting('trip', 15), waiting('garden', 12), waiting('music', 11)])
     await look(s, st)
     expect(s.sent.map((x) => x.intent)).toEqual([
-      { template: 'session_waiting', count: 3, expires_at: new Date(T0 + 2 * 60 * MIN).toISOString() },
+      { template: 'session_waiting', count: 3, expires_at: new Date(T0 + 12 * 60 * MIN).toISOString() },
     ])
     expect([...s.state.values()]).toEqual(['sent', 'sent', 'sent'])
     await look(s, st, 1)
     expect(s.sent).toHaveLength(1)
   })
 
-  it('a thread with a pending card is skipped (the card already pushed); so is a thread whose notifications are off', async () => {
+  it('a thread with a card made since the wait began is skipped (the card already pushed); so is a thread whose notifications are off', async () => {
     const s = setup({ cards: ['trip'] })
     await look(s, status([waiting('trip', 30), waiting('quiet', 30)]))
     expect(s.sent).toHaveLength(0)
@@ -197,7 +203,7 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(n)
   })
 
-  it('every service refused: tried again after 1, 2, 4 and 8 minutes, five sends in all; a burst of frames sends no more', async () => {
+  it('every service refused: tried again after 1, 2, 4 and 8 minutes, then hourly; a burst of frames sends no more', async () => {
     const s = setup({ result: { sent: 1, ok: 0, native: { sent: 0, ok: 0 } } })
     const st = status([waiting('trip', 30)])
     await look(s, st)
@@ -205,6 +211,38 @@ describe('SessionWait', () => {
     expect(s.sent).toHaveLength(1)
     for (let m = 1; m <= 30; m++) await look(s, st, m)
     expect(s.sent).toHaveLength(5)
+  })
+
+  it('a browser on the Mac took it but every phone refused: tried again the same way', async () => {
+    const s = setup({ result: { sent: 2, ok: 1, native: { sent: 1, ok: 0 } } })
+    const st = status([waiting('trip', 30)])
+    await look(s, st)
+    expect(s.sent).toHaveLength(1)
+    s.setResult({ sent: 2, ok: 2, native: { sent: 1, ok: 1 } })
+    for (let m = 1; m <= 30; m++) await look(s, st, m)
+    expect(s.sent).toHaveLength(2)
+  })
+
+  // The Mac holds Main's stall alarm back for ten minutes once the question on its screen is a card, so the wait begins that much later.
+  for (const [kind, wait, minAgo, pushes] of [
+    ['dialog', 'an unknown question', 20.2, 0],
+    ['permission', 'an unknown question', 20.2, 0],
+    ['dialog', 'an unknown question', 22, 1], // an older question
+    ['generic', 'an unknown question', 20.2, 1], // a card about something else
+    ['dialog', 'something Talos does not type into', 20.2, 1], // a wait about something else
+  ] as const)
+    it(`Main waits on "${wait}" for 10 min, a ${kind} card is ${minAgo} min old: ${pushes} push`, async () => {
+      const s = setup({ cards: ['general'], card: { kind, minAgo } })
+      const needs = { kind: wait, since: new Date(T0 - 10 * MIN).toISOString() }
+      await look(s, { ...status([]), main_needs_you: needs })
+      expect(s.sent).toHaveLength(pushes)
+    })
+
+  it('only Main gets that long: a thread that waits on a question 10 min after its card is told', async () => {
+    const s = setup({ cards: ['trip'], card: { kind: 'dialog', minAgo: 20 } })
+    const since = new Date(T0 - 10 * MIN).toISOString()
+    await look(s, status([waiting('trip', 10, { needs_you: { kind: 'an unknown question', since } })]))
+    expect(s.sent).toHaveLength(1)
   })
 
   it('/healthz reads it: running while started, not once stopped', () => {
@@ -274,7 +312,7 @@ describe("SessionWait: Main's own wait", () => {
     expect(s.sent).toHaveLength(0)
   })
 
-  it('a pending card in the default thread covers Main (the card already pushed)', async () => {
+  it('a card made in the default thread since the wait began covers Main (the card already pushed)', async () => {
     const s = setup({ cards: [CFG.default_thread ?? 'general'] })
     await look(s, { ...status([]), main_needs_you: mainWaits(30) })
     expect(s.sent).toHaveLength(0)

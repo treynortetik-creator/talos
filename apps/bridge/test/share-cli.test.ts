@@ -119,6 +119,12 @@ describe('talos-app share revoke', () => {
   })
 })
 
+// The Mac arm runs `shortcuts sign` unless it is given a stand-in: every Mac case here stubs it, and it says no, so the unsigned file stays.
+const macNoSign = {
+  platform: 'darwin' as const,
+  sign: async () => ({ ok: false as const, error: 'signing is stubbed in this test' }),
+}
+
 describe('talos-app share shortcut', () => {
   test('mints a text-only token for the newest pinned device and writes a 0600 plist that holds the key', async () => {
     const { home, env, relay } = await setup([
@@ -126,7 +132,7 @@ describe('talos-app share shortcut', () => {
       { id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' },
     ])
     const { out, err, io } = cliIO()
-    const code = await runCli(['share', 'shortcut', '--label', 'My iPhone'], io, env, { platform: 'linux' })
+    const code = await runCli(['share', 'shortcut', '--label', 'My iPhone'], io, env, macNoSign)
     expect(err).toEqual([])
     expect(code).toBe(0)
     expect(seen).toHaveLength(1)
@@ -157,7 +163,7 @@ describe('talos-app share shortcut', () => {
     const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
     for (const args of [['--device', ''], ['--device', '   '], ['--device=']]) {
       const { err, io } = cliIO()
-      const code = await runCli(['share', 'shortcut', ...args], io, env, { platform: 'linux' })
+      const code = await runCli(['share', 'shortcut', ...args], io, env, macNoSign)
       const requestedDevices = seen.filter((r) => r.method === 'POST').map((r) => JSON.parse(r.body).device_id)
       expect({ args, succeeded: code === 0, requestedDevices }).toEqual({
         args,
@@ -226,9 +232,7 @@ describe('talos-app share shortcut', () => {
 
   test('a long label is cut so label + export date fits the relay limit of 40', async () => {
     const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
-    expect(await runCli(['share', 'shortcut', '--label', 'x'.repeat(60)], cliIO().io, env, { platform: 'linux' })).toBe(
-      0,
-    )
+    expect(await runCli(['share', 'shortcut', '--label', 'x'.repeat(60)], cliIO().io, env, macNoSign)).toBe(0)
     const label = JSON.parse(seen[0]?.body ?? '{}').label as string
     expect(label.length).toBeLessThanOrEqual(40)
     expect(label).toMatch(/\(exported 2026-10-29\)$/)
@@ -239,7 +243,7 @@ describe('talos-app share shortcut', () => {
       { id: DEV_OLD, pinned_at: '2026-10-01T00:00:00.000Z', revoked_at: '2026-10-02T00:00:00.000Z' },
     ])
     const { err, io } = cliIO()
-    expect(await runCli(['share', 'shortcut'], io, env, { platform: 'linux' })).toBe(1)
+    expect(await runCli(['share', 'shortcut'], io, env, macNoSign)).toBe(1)
     expect(err.join('\n')).toMatch(/pinned device/i)
     expect(seen).toEqual([])
   })
@@ -248,7 +252,7 @@ describe('talos-app share shortcut', () => {
     const { env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
     for (const flag of ['--trusted', '--trust=owner', '--scopes=owner']) {
       const { io } = cliIO()
-      expect(await runCli(['share', 'shortcut', flag], io, env, { platform: 'linux' })).not.toBe(0)
+      expect(await runCli(['share', 'shortcut', flag], io, env, macNoSign)).not.toBe(0)
     }
     expect(seen).toEqual([])
   })
@@ -257,7 +261,7 @@ describe('talos-app share shortcut', () => {
     const { home, env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
     replies.post = 409
     const { err, io } = cliIO()
-    expect(await runCli(['share', 'shortcut'], io, env, { platform: 'linux' })).toBe(1)
+    expect(await runCli(['share', 'shortcut'], io, env, macNoSign)).toBe(1)
     expect(err.join('\n')).toContain('409')
     expect(existsSync(join(home, 'shortcuts'))).toBe(false)
   })
@@ -269,7 +273,7 @@ test('a second same-day export keeps the first device recipe usable', async () =
     { id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' },
   ])
   const exportFor = (device: string, flags: string[]) =>
-    runCli(['share', 'shortcut', '--device', device, ...flags], cliIO().io, env, { platform: 'linux' })
+    runCli(['share', 'shortcut', '--device', device, ...flags], cliIO().io, env, macNoSign)
   expect(await exportFor(DEV_OLD, [])).toBe(0)
   const dir = join(home, 'shortcuts')
   const first = join(dir, readdirSync(dir)[0]!)
@@ -281,7 +285,7 @@ test('a second same-day export keeps the first device recipe usable', async () =
 test('an export that cannot write its recipe leaves no unrevoked token', async () => {
   const { home, env } = await setup([{ id: DEV_NEW, pinned_at: '2026-10-20T00:00:00.000Z' }])
   writeFileSync(join(home, 'shortcuts'), 'ordinary file')
-  expect(await runCli(['share', 'shortcut'], cliIO().io, env, { platform: 'linux' })).not.toBe(0)
+  expect(await runCli(['share', 'shortcut'], cliIO().io, env, macNoSign)).not.toBe(0)
   const created = seen.filter((r) => r.method === 'POST' && r.path === '/bridge/share/tokens')
   const revoked = seen.filter((r) => r.method === 'DELETE' && r.path === '/bridge/share/tokens/' + TOKEN_ID)
   expect(created.length - revoked.length).toBe(0)

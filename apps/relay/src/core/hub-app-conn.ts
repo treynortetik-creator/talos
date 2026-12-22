@@ -63,7 +63,7 @@ export type AppConnCtx = {
     frame: Frame,
     raw: Record<string, unknown>,
     strict?: boolean,
-  ): Promise<boolean | FrameRejected>
+  ): Promise<boolean | FrameRejected | 'skipped'>
 }
 
 export const appConnFrames = {

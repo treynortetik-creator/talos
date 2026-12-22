@@ -145,6 +145,18 @@ async function connected() {
 const text = (r: { content: Array<{ text?: string }> }) => r.content[0]?.text ?? ''
 const idIn = (s: string) => /talos-wake-[a-z0-9]{12}/.exec(s)?.[0] as string
 const store = () => new WakeMeStore(h.bridge.ctx.store.db)
+/** Every time the bridge put a system line on the wire: a line the relay has not acked is sent again, the same frame each time. */
+const systemSends = (re: RegExp) =>
+  h.relay.frames.flatMap((r) =>
+    r.direction === 'from_bridge' &&
+    r.frame.type === 'reply' &&
+    r.frame.message.author === 'system' &&
+    re.test(r.frame.message.text ?? '')
+      ? [r.frame.id]
+      : [],
+  )
+/** The lines the owner sees, by frame id: the relay keeps one copy of a frame however often it is sent (#1572). */
+const systemLines = (re: RegExp) => [...new Set(systemSends(re))]
 const jobIds = async () => (await h.bridge.ctx.schedules?.adapter.snapshot())?.schedules.map((j) => j.id) ?? []
 const inbound = async (w: Bridge) =>
   JSON.parse(text(await w.callTool('read_inbound', {})) || '{}') as {
@@ -717,27 +729,13 @@ describe('a session that keeps waking itself is paused', () => {
       await h.advance(7 * MIN)
       await eventually(() => expect(store().get(id) ?? store().get(id2)).toBeUndefined())
       expect(h.notesOf('wake')).toHaveLength(0)
-      const told = h.relay.frames.filter(
-        (r) =>
-          r.direction === 'from_bridge' &&
-          r.frame.type === 'reply' &&
-          /keeps waking itself/.test((r.frame as { message: { text?: string } }).message.text ?? ''),
-      )
-      expect(told).toHaveLength(1)
+      expect(systemLines(/keeps waking itself/)).toHaveLength(1)
     },
     SCHED_START_MS + t(60_000),
   )
 })
 
 const REMINDER_LINE = /A reminder from this thread's session is waiting until its session runs again\./
-const systemLines = (re: RegExp) =>
-  h.relay.frames.filter(
-    (r) =>
-      r.direction === 'from_bridge' &&
-      r.frame.type === 'reply' &&
-      r.frame.message.author === 'system' &&
-      re.test(r.frame.message.text ?? ''),
-  )
 const wakeFile = () => join(h.home, 'workers', 'trip', 'wake')
 
 describe('a held wake, round two (review of T4)', () => {
@@ -908,8 +906,7 @@ describe('a held wake, round two (review of T4)', () => {
     SCHED_START_MS + t(60_000),
   )
 
-  // skip: QUARANTINED 2026-12-15, 'expected 1, got 3' under full-suite load in two push gates (#1572); FOLLOWUPS Q-WKM, fixer Lemnos
-  test.skip(
+  test(
     'a session that has failed: the wake is held, the owner is told once (also across a restart), and it is delivered when the session runs again',
     async () => {
       await start()
@@ -920,11 +917,13 @@ describe('a held wake, round two (review of T4)', () => {
       await h.advance(11 * MIN) // the first re-look finds it failed
       await eventually(() => expect(systemLines(REMINDER_LINE)).toHaveLength(1))
       await h.advance(25 * MIN) // two more re-looks: no second line
-      expect(systemLines(REMINDER_LINE)).toHaveLength(1)
+      const told = systemLines(REMINDER_LINE)
+      expect(told).toHaveLength(1)
       await restart()
       writeWorkers(h, { trip: { state: 'failed' }, garden: { state: 'live' } })
       await h.advance(25 * MIN)
-      expect(systemLines(REMINDER_LINE)).toHaveLength(0) // the new relay saw no line: a restart does not say it again
+      // a restart does not say it again (the new bridge may send the same frame once more, when its ack had not come before the stop)
+      expect(systemLines(REMINDER_LINE).filter((id) => !told.includes(id))).toEqual([])
       expect(h.notesOf('wake')).toHaveLength(0)
       expect(h.relay.frames.some((r) => /was dropped/.test(JSON.stringify(r.raw)))).toBe(false)
       writeWorkers(h, { trip: { state: 'live' }, garden: { state: 'live' } })
@@ -961,8 +960,7 @@ describe('a held wake, round two (review of T4)', () => {
     SCHED_START_MS * 2 + t(60_000),
   )
 
-  // skip: QUARANTINED 2026-12-15, 'expected 1, got 3' under full-suite load in two push gates (#1572); FOLLOWUPS Q-WKM, fixer Lemnos
-  test.skip(
+  test(
     'a held wake whose thread goes back to shared is dropped exactly once',
     async () => {
       await start()
@@ -978,6 +976,29 @@ describe('a held wake, round two (review of T4)', () => {
       expect(h.notesOf('wake')).toHaveLength(1)
       expect(systemLines(/was dropped/)).toHaveLength(1)
       expect(new WorkerStore(h.bridge.ctx.store.db).unclaimed('trip')).toHaveLength(0)
+    },
+    SCHED_START_MS + t(60_000),
+  )
+
+  test(
+    'a relay slow to ack: the line about a dropped wake is sent again as the same frame, and the owner has it once',
+    async () => {
+      await start()
+      const { trip } = await connected()
+      idIn(text(await trip.callTool('wake_me', { in_minutes: 5, note: 'slow relay' })))
+      writeWorkers(h, { trip: { state: 'stopping', stopped_why: 'owner' }, garden: { state: 'live' } })
+      await h.advance(6 * MIN)
+      // the relay stores what it is sent, but its acks on the socket do not reach the bridge
+      const sendTo = h.relay.sendTo.bind(h.relay)
+      h.relay.sendTo = (ws, dir, f) => {
+        if (dir !== 'to_bridge' || f.type !== 'ack') sendTo(ws, dir, f)
+      }
+      setThread('trip', { session: 'shared' })
+      await h.advance(2 * MIN)
+      await eventually(() => expect(h.notesOf('wake').map((x) => x.meta.wake_for)).toEqual(['dropped']))
+      expect(systemSends(/was dropped/).length).toBeGreaterThan(1)
+      expect(systemLines(/was dropped/)).toHaveLength(1)
+      expect(h.relay.stored.filter((f) => /was dropped/.test(JSON.stringify(f)))).toHaveLength(1)
     },
     SCHED_START_MS + t(60_000),
   )

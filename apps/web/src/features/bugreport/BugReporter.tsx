@@ -46,7 +46,7 @@ export function BugReporter() {
           // the overlay layer (ui/layers.ts) puts it above the floating buttons of the screen behind it
           'flex flex-col p-0',
           phone
-            ? 'inset-0 top-0 left-0 h-dvh w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
+            ? 'inset-0 top-0 left-0 h-dvh max-h-none w-screen max-w-none translate-x-0 translate-y-0 rounded-none'
             : 'h-[min(92dvh,50rem)] w-[min(96vw,80rem)]',
         )}
       >

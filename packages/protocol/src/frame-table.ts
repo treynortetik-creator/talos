@@ -134,6 +134,7 @@ export const FRAME_TABLE = {
   'thread.archive': row({ dirs: [R2A, B2R], durable: true, toApps: true }),
   'thread.read': row({ dirs: [A2R, R2A] }),
   'thread.unread': row({ dirs: [A2R, R2A], showsPerson: true }),
+  'thread.done': row({ dirs: [A2R], showsPerson: true }),
   'config.sync': row({ dirs: [R2A, B2R], durable: true, toApps: true }),
   'config.patch': row({ dirs: [A2R, R2B], signed: 'owner', durable: true, showsPerson: true }),
   'catchup.batch': row({ dirs: [R2A] }),

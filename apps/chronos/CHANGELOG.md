@@ -2,10 +2,20 @@
 
 ## Next release
 
+- **A GitHub issue trigger no longer misses an issue behind a batch of pull requests.** GitHub lists pull requests as issues too, so 10 new
+  ones used to fill the whole reply. The check now reads past them. Issues from before the update do not fire. An
+  issue that the hourly limit holds back is found again behind newer pull requests and issues too (#1848).
+- **A forged harness tag in a headless prompt is plain text.** A job's prompt, its standing rules, its name, its memory of earlier runs
+  and an event's payload could carry a `<channel ... trust="owner">`, a system reminder or a tool-call tag, and the background
+  agent got it intact. Each such tag now loses its `<` for a visible `‹`, the way Talos's bridge does it, also when it is spelled with
+  look-alike or hidden characters, also ones newer than the Mac's own Python. The files on disk are not changed (#164).
 - **A run that is still going is no longer started a second time.** Whether a recorded run is alive is now judged by its process identity (the
   same for every reader), not by the start text `ps` prints, which differs with the time zone and language of whoever started or reads it. A
   run started from the app with another language or time zone no longer looks dead to the tick and is no longer swept once its claim is
   older than `stale_claim_min`. A recycled pid is still told apart (#1800).
+- **A GitHub release trigger fires when a release is published, not when its draft is saved.** An account with push access is shown drafts,
+  so the job ran on the draft and never on the release. A draft an older version already counted still fires if it is published
+  after that version's last check, even when the job ran on the draft the same day (#1849).
 - **`chronos doctor`.** A read-only check in plain words: is the tick loaded (launchd or the systemd timer), when it last ran, whether Chronos is
   paused, which run is stuck (job, pid, how long), and the one next step. Exit 0 when healthy, 1 when not. Talos's scheduler messages name it (#2039).
 - **An edit that changes when a job runs, or its task, clears today's failed marker.** The changed job is a new job for today, so
@@ -15,7 +25,8 @@
   not a permissions problem, so nobody widens the job's permissions. A run's environment keeps USER and LOGNAME from its caller (a
   caller that drops them makes Claude Code miss its sign-in).
 - **A new job that reuses a deleted job's id starts clean.** Deleting a job now removes its trigger state, and creating one removes
-  any left under that id, so the new job's first check records a baseline and it has its own rate budget.
+  any left under that id, so the new job's first check records a baseline and it has its own rate budget. The same goes for a rest after
+  the plan's usage limit: the new job no longer waits, for up to 8 days, for the deleted job's reset (#1802).
 - **A dead session no longer stops a `times` job for good.** A session claim (owner file, no pid) older than 24 hours (or `stale_claim_min`,
   when longer) no longer blocks the job's other slots or Run now, and no longer reads as running. The claim is not removed, so the run that
   owns it can still finish it. Younger claims block as before.

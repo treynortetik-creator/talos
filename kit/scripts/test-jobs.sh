@@ -198,9 +198,63 @@ python3 "$TJ" hook-add --agent-dir "$SB/agent" --chronos-dir "$SB/fakechronos" -
 python3 "$TJ" hook-add --agent-dir "$SB/agent" --chronos-dir "$SB/fakechronos" >/dev/null 2>&1
 { grep -q '/owner/own/hooks/chronos-session-start.py' "$SB/agent/.claude/settings.json" && ! grep -q "$SB/fakechronos/hooks" "$SB/agent/.claude/settings.json"; } \
   && ok "hook-add never repoints a Chronos hook of the owner's own" || no "the owner's own Chronos hook was repointed"
+# hook-remove leaves the owner's own Chronos hook alone (#1631), whatever it names
 python3 "$TJ" hook-remove --agent-dir "$SB/agent" >/dev/null 2>&1
+{ grep -q '/owner/own/hooks/chronos-session-start.py' "$SB/agent/.claude/settings.json" && grep -q 'pre-tool-guard.py' "$SB/agent/.claude/settings.json"; } \
+  && ok "hook-remove never removes a Chronos hook of the owner's own" || no "hook-remove removed the owner's own Chronos hook"
+# ... and takes out a hook that names a Talos Chronos
+python3 - "$SB/agent/.claude/settings.json" "$SB/fakechronos" <<'PYEOF'
+import json, sys
+p = sys.argv[1]
+c = json.load(open(p))
+for e in c["hooks"]["SessionStart"]:
+    for h in e["hooks"]:
+        if "chronos-session-start.py" in h["command"]:
+            h["command"] = "python3 %s/hooks/chronos-session-start.py" % sys.argv[2]
+json.dump(c, open(p, "w"), indent=2)
+PYEOF
+python3 "$TJ" hook-remove --agent-dir "$SB/agent" --chronos-dir "$SB/fakechronos" >/dev/null 2>&1
 { ! grep -q 'chronos-session-start.py' "$SB/agent/.claude/settings.json" && grep -q 'pre-tool-guard.py' "$SB/agent/.claude/settings.json" && grep -q 'session-start.py' "$SB/agent/.claude/settings.json"; } \
-  && ok "hook-remove takes out only the Chronos hook" || no "hook-remove removed too much or too little"
+  && ok "hook-remove takes out only a Talos Chronos hook" || no "hook-remove removed too much or too little"
+
+# ~/.local/share/chronos can be the owner's own checkout: it counts as Talos's only when the recorded Chronos runs from there
+HR="$SB/hragent"; mkdir -p "$HR/.claude"; REC="${XDG_CONFIG_HOME:-$HOME/.config}/talos/chronos-dir"; mkdir -p "$(dirname "$REC")"
+RTHOOK="$HOME/.local/share/chronos/hooks/chronos-session-start.py"
+onehook(){ printf '{"hooks":{"SessionStart":[{"matcher":"startup","hooks":[{"type":"command","command":"python3 %s"}]}]}}\n' "$1" > "$HR/.claude/settings.json"; }
+rm -f "$REC"; onehook "$RTHOOK"
+_o="$(python3 "$TJ" hook-remove --agent-dir "$HR" 2>&1)"
+grep -q "$RTHOOK" "$HR/.claude/settings.json" && ok "hook-remove keeps a ~/.local/share/chronos hook when Talos recorded no Chronos" || no "hook-remove removed the owner's ~/.local/share/chronos hook (no record)"
+case "$_o" in *"do not match one Talos added"*) ok "hook-remove says why it left a hook" ;; *) no "hook-remove's words for a hook it left are wrong" "$_o" ;; esac
+printf '%s\n' "$SB/fakechronos" > "$REC"; onehook "$RTHOOK"
+python3 "$TJ" hook-remove --agent-dir "$HR" >/dev/null 2>&1
+grep -q "$RTHOOK" "$HR/.claude/settings.json" && ok "hook-remove keeps a ~/.local/share/chronos hook when the recorded Chronos runs in place" || no "hook-remove removed the owner's ~/.local/share/chronos hook (record elsewhere)"
+printf '%s\n' "$HOME/Documents/talos/apps/chronos" > "$REC"; onehook "$RTHOOK"
+python3 "$TJ" hook-remove --agent-dir "$HR" >/dev/null 2>&1
+! grep -q 'chronos-session-start.py' "$HR/.claude/settings.json" && ok "hook-remove takes out the runtime copy's hook of a recorded Documents checkout" || no "hook-remove left the runtime copy's hook of a recorded Documents checkout"
+# a hook exactly as hook-add wrote it (today's form or the older one) is Talos's, with no record left to name its Chronos
+rm -f "$REC"; printf '{}\n' > "$HR/.claude/settings.json"
+python3 "$TJ" hook-add --agent-dir "$HR" --chronos-dir "$SB/fakechronos" >/dev/null 2>&1
+python3 "$TJ" hook-remove --agent-dir "$HR" >/dev/null 2>&1
+! grep -q 'chronos-session-start.py' "$HR/.claude/settings.json" && ok "hook-remove takes out a hook that hook-add made, with no record" || no "hook-remove left a hook that hook-add made, once the record was gone"
+python3 - "$HR/.claude/settings.json" "$SB/fakechronos/hooks/chronos-session-start.py" <<'PYEOF'
+import json, sys
+cmd = 'f="%s"; [ -f "$f" ] || exit 0; command -v python3 >/dev/null 2>&1 || exit 0; python3 "$f"' % sys.argv[2]
+json.dump({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": cmd}]}]}}, open(sys.argv[1], "w"))
+PYEOF
+python3 "$TJ" hook-remove --agent-dir "$HR" >/dev/null 2>&1
+! grep -q 'chronos-session-start.py' "$HR/.claude/settings.json" && ok "hook-remove takes out the older hook form, with no record" || no "hook-remove left the older hook form"
+# ... but the same command with anything added to it is the owner's own edit, and stays
+python3 "$TJ" hook-add --agent-dir "$HR" --chronos-dir "$SB/fakechronos" >/dev/null 2>&1
+python3 - "$HR/.claude/settings.json" <<'PYEOF'
+import json, sys
+c = json.load(open(sys.argv[1]))
+h = c["hooks"]["SessionStart"][-1]["hooks"][0]
+h["command"] += "; echo mine"
+json.dump(c, open(sys.argv[1], "w"))
+PYEOF
+python3 "$TJ" hook-remove --agent-dir "$HR" >/dev/null 2>&1
+grep -q 'echo mine' "$HR/.claude/settings.json" && ok "hook-remove keeps an edited hook that names no Talos Chronos" || no "hook-remove removed an edited hook"
+rm -f "$REC"
 
 # 8. unregister removes only talos-*, prompts and all
 python3 "$TJ" unregister >/dev/null 2>&1

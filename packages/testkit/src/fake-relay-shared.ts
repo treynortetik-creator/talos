@@ -6,6 +6,7 @@ import {
   FRAME_SETS,
   READY_GATED_FEATURES,
   readyFeaturesFor,
+  sentConfigWithDefaults,
 } from '@talos-app/protocol'
 
 export type RelayDirection = 'from_app' | 'from_bridge' | 'to_app' | 'to_bridge'
@@ -113,6 +114,19 @@ export function bridgeReadyFeatures(opts: FakeRelayOptions, bridgeHello: readonl
 /** The same for an app, when the test gave it `appFeatures`: the rest only when its hello lists features-64/1. */
 export function appReadyFeatures(opts: FakeRelayOptions, hello: readonly string[], full: boolean) {
   return opts.appFeatures ? { features: fakeReadyFeatures(opts.appFeatures, full ? hello : [], full) } : {}
+}
+
+/** The state a full app `ready` carries. The config is the one the bridge sent, as the real relay's is (#1945). */
+export function appReadyState(config: AgentConfigT, sent: AgentConfigT | null, agents?: Record<string, unknown>) {
+  const shown = sentConfigWithDefaults(sent ?? config, config)
+  return {
+    agent_config: shown,
+    threads: shown.threads,
+    open_cards: [],
+    unread: {},
+    statuses: [],
+    ...(agents ? { session_agents: agents } : {}),
+  }
 }
 
 function fakeReadyFeatures(own: readonly string[], hello: readonly string[], forApp: boolean): string[] {

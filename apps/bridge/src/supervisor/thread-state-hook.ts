@@ -1,7 +1,4 @@
-// The thread-state hook's command and table (kit/hooks/thread-state.py), shared by the settings builder (worker-spec.ts) and a Talos
-// distro's validator (rootedHookOnly derives the expected table from threadStateHookEntries): one source for both.
-import { dirname, join } from 'node:path'
-import { STATE_HOOK } from './worker-hook.ts'
+// The thread-state hook's command and table (kit/hooks/thread-state.py), used by the settings builder (worker-spec.ts).
 import type { HookFixed } from './worker-spec.ts'
 
 type Json = Record<string, unknown>
@@ -45,8 +42,7 @@ export function threadStateHookCommand(
 }
 
 /**
- * The thread-state hook's two entries, one source for the builder (withThreadStateHooks) and for a Talos distro's validator
- * (rootedHookOnly derives the expected table from it): SessionStart on every boundary, PreCompact for the save.
+ * The thread-state hook's two entries (the builder's withThreadStateHooks): SessionStart on every boundary, PreCompact for the save.
  */
 export function threadStateHookEntries(
   script: string,
@@ -66,6 +62,3 @@ export function threadStateHookEntries(
     PreCompact: [entry('save')],
   }
 }
-
-/** A Talos distro's thread-state script: beside the permission hook, in root's own release (never a copy in the Talos home). */
-export const rootedStateScript = (hookScript: string): string => join(dirname(hookScript), STATE_HOOK)

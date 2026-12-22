@@ -78,7 +78,7 @@ export async function offer(
   | { ok: false; code: 'held' | 'schedule_invalid' | 'schedule_not_found'; testRequired?: string }
 > {
   // A wake_me timer is never a schedule_run: the bridge delivers its note as the agent's own words (wake-me/service.ts).
-  if (isWakeJobId(id)) return this.wakeMe.onDue(id)
+  if (isWakeJobId(id)) return this.wakeMe.onDue(id, trigger)
   const d = this.adapter
   const sp = await d.sessionPrompt(id)
   if (!sp.ok) {

@@ -21,8 +21,7 @@ type No = (code: WorkerSpecError, detail: string) => never
  * ONLY in the agent folder, whose `.mcp.json` is Talos's own. An agent folder nobody approved would otherwise stop the pane on Claude
  * Code's "approve a project MCP server" prompt, and the session never reads its inbox (a real SDK-to-CLI run). Approval is by NAME, so in
  * a thread's own folder it would also approve a `.mcp.json` entry called `talos-app` that runs anything: there the server comes from
- * the generated `--mcp-config`, which needs no approval. Any other project server still asks. A Talos distro's settings only narrow, so
- * it carries none.
+ * the generated `--mcp-config`, which needs no approval. Any other project server still asks.
  */
 export const PROJECT_MCP_APPROVED: readonly string[] = [WORKER_MCP_APP]
 
@@ -47,24 +46,22 @@ export function isAgentFolder(cwd: string, agentDir: string): boolean {
 
 /**
  * The last check on a spec's `enabledMcpjsonServers`. Wherever it is present it is exactly PROJECT_MCP_APPROVED (never wider, never another
- * server). `rooted` is the supervisor's own word: true on a Talos distro (settings only narrow: none), false on a plain worker.
+ * server). `exact` is the supervisor's own call (the planner's): true there, undefined in the builder's internal check.
  * `inAgentFolder` is the supervisor's own read of the folder (`isAgentFolder`): a plain worker carries it exactly there and nowhere else.
  * undefined in the planner's internal call, which knows neither (present must be exact, absent is allowed).
  */
 export function checkProjectMcpApproval(
   settings: Json,
-  rooted: boolean | undefined,
+  exact: boolean | undefined,
   inAgentFolder: boolean | undefined,
   no: No,
 ): void {
   const have = settings.enabledMcpjsonServers
   if (have !== undefined && JSON.stringify(have) !== JSON.stringify(PROJECT_MCP_APPROVED))
     no('forbidden_env', 'enabledMcpjsonServers must approve talos-app and no other project server')
-  if (rooted === true && have !== undefined)
-    no('forbidden_env', 'a Talos distro’s settings carry no enabledMcpjsonServers')
-  if (rooted === false && inAgentFolder === true && have === undefined)
+  if (exact === true && inAgentFolder === true && have === undefined)
     no('forbidden_env', 'enabledMcpjsonServers must approve talos-app in the agent folder')
-  if (rooted === false && inAgentFolder === false && have !== undefined)
+  if (exact === true && inAgentFolder === false && have !== undefined)
     no('forbidden_env', 'enabledMcpjsonServers must not approve talos-app outside the agent folder')
 }
 

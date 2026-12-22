@@ -2,7 +2,7 @@
 // wait for the child's init. The runner's start calls it up to three times for one start (mcp-stall.ts: the same plan again, then talos-app
 // alone); the holds, the cap, the crash check and the session's own entry are settled once, before the first try.
 import type { WorkerThread } from '@talos-app/protocol'
-import { launchOffOf } from '../mcp-off.ts'
+import { launchOffOf } from '../mcp-off-list.ts'
 import { askCallbacks, withoutCanUseToolShadowedWarning } from './ask-wire.ts'
 import { accountSentence, initProblem } from './checks.ts'
 import { withCronWatch } from './cron-hook.ts'

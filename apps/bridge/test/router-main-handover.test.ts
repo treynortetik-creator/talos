@@ -707,3 +707,153 @@ describe('dedicated sessions turned off while a routed message is replayed', () 
     }
   })
 })
+
+describe('a hand-over whose recovery row cannot be written', () => {
+  /** A hub on a fake clock with one overdue route, and a database that refuses every `main_handover` insert until `heal()`. */
+  async function refusing(n: Notification) {
+    const hh = await hub()
+    const store = seed(hh, n)
+    const { db } = hh.bridge.ctx.store
+    db.exec(
+      "CREATE TEMP TRIGGER fail_intent BEFORE INSERT ON main_handover BEGIN SELECT RAISE(ABORT, 'intent write failed'); END",
+    )
+    const { fakeClock } = await import('@talos-app/testkit')
+    const clock = fakeClock(new Date().toISOString())
+    const ctx = { ...hh.bridge.ctx, clock }
+    return { store, clock, ctx, heal: () => db.exec('DROP TRIGGER fail_intent') }
+  }
+  const turn = () => new Promise<void>((resolve) => setImmediate(resolve))
+  const ids = (got: Notification[]) => got.map((m) => m.meta.message_id)
+  /** Lets the timers and looks of a router run until `done`, then a little longer (nothing may come twice). */
+  async function run(clock: { advance(ms: number): void }, done: () => boolean) {
+    for (let i = 0, after = 0; i < 200 && after < 20; i++) {
+      clock.advance(1_000)
+      await turn()
+      if (done()) after++
+    }
+  }
+
+  for (const looks of [0, 2])
+    test(`an owner message Main was asked to take survives a stop mid hand-over (${looks} looks while Main has not answered)`, async () => {
+      const id = 'm-recover'
+      const { store, clock, ctx, heal } = await refusing(ownerNote(id))
+      const blocked = held()
+      const first = new ThreadRouter(ctx, blocked.emit, { store })
+      first.resume()
+      clock.advance(0)
+      await waitFor(() => store.offer(id) !== undefined, 4000, 'parked')
+      await first.offers.offersIdle()
+      const taking = first.offers.take([id]).catch(() => {}) // the owner taps Have Main take it
+      await waitFor(() => blocked.got.length === 1, 4000, 'the hand-over began')
+      for (let i = 0; i < looks; i++) await first.offers.reconcile()
+      expect(store.offer(id)).toBeDefined() // the only record of the take while its row is missing
+      first.close()
+      blocked.release(new BridgeStopping())
+      await taking
+      await first.offers.reconcile() // a last look of the stopping bridge
+      heal()
+      const after = recorder()
+      const second = new ThreadRouter(ctx, after.emit, { store })
+      try {
+        second.resume()
+        await run(clock, () => after.got.length > 0)
+        expect(ids(after.got)).toEqual([id])
+        expect(store.offer(id)).toBeUndefined()
+        expect(store.hasMainHandover(id)).toBe(false)
+      } finally {
+        second.close()
+      }
+    })
+
+  test('an overdue route is not claimed or handed over without its row, and the next start hands it over once', async () => {
+    const id = 'm-recover'
+    const { store, clock, ctx, heal } = await refusing(note(id))
+    const blocked = held()
+    const first = new ThreadRouter(ctx, blocked.emit, { store })
+    first.resume()
+    clock.advance(0)
+    await turn()
+    expect(store.claimedBy(id)).toBeUndefined()
+    expect(blocked.got).toHaveLength(0)
+    first.close()
+    blocked.release(new BridgeStopping())
+    heal()
+    const after = recorder()
+    const second = new ThreadRouter(ctx, after.emit, { store })
+    try {
+      second.resume()
+      await run(clock, () => after.got.length > 0)
+      expect(ids(after.got)).toEqual([id])
+      expect(store.pendingMainHandovers()).toHaveLength(0)
+    } finally {
+      second.close()
+    }
+  })
+
+  test('an overdue route is tried again by the same run once the database takes the row', async () => {
+    const id = 'm-retry'
+    const { store, clock, ctx, heal } = await refusing(note(id))
+    const main = recorder()
+    const r = new ThreadRouter(ctx, main.emit, { store })
+    try {
+      r.resume()
+      for (let i = 0; i < 12; i++) {
+        clock.advance(1_000)
+        await turn()
+      }
+      expect(main.got).toHaveLength(0) // tried and refused, more than once
+      heal()
+      await run(clock, () => main.got.length > 0)
+      expect(ids(main.got)).toEqual([id])
+      expect(store.pendingMainHandovers()).toHaveLength(0)
+    } finally {
+      r.close()
+    }
+  })
+
+  // a scheduled run with a route row, seen again: by a thread that cannot answer, and with dedicated sessions turned off
+  for (const off of [false, true])
+    test(`a replayed scheduled run is kept and tried again (dedicated sessions ${off ? 'off' : 'on'})`, async () => {
+      const id = 'm-replay'
+      const n = note(id, 'schedule_run')
+      Object.assign(n.meta, { trust: 'owner', schedule_id: 's-1' })
+      const { store, clock, ctx, heal } = await refusing(n)
+      ctx.schedules = { sessionOnly: () => true } as never
+      const main = recorder()
+      const r = new ThreadRouter(ctx, main.emit, { store })
+      const { DedicatedConfig } = await import('@talos-app/protocol')
+      if (off) ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
+      try {
+        expect(r.decide(n).to).toBe(off ? 'main' : 'fallback')
+        await r.route(n) // the frame is done: the unclaimed route row keeps the message
+        expect(main.got).toHaveLength(0)
+        expect(store.claimedBy(id)).toBeUndefined()
+        heal()
+        await run(clock, () => main.got.length > 0)
+        expect(ids(main.got)).toEqual([id])
+      } finally {
+        r.close()
+      }
+    })
+
+  test('a thread switched off: the look keeps the route and hands it over when the row can be written', async () => {
+    const id = 'm-off'
+    const { store, clock, ctx, heal } = await refusing(note(id))
+    const main = recorder()
+    const r = new ThreadRouter(ctx, main.emit, { store })
+    const { DedicatedConfig } = await import('@talos-app/protocol')
+    ctx.config.update((c) => ({ ...c, dedicated: DedicatedConfig.parse({ enabled: false }) }))
+    try {
+      r.tick(() => {})
+      await turn()
+      expect(main.got).toHaveLength(0)
+      expect(store.claimedBy(id)).toBeUndefined()
+      heal()
+      r.tick(() => {})
+      await run(clock, () => main.got.length > 0)
+      expect(ids(main.got)).toEqual([id])
+    } finally {
+      r.close()
+    }
+  })
+})

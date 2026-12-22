@@ -599,6 +599,22 @@ describe('the real sink, the real asks and the real hub', () => {
     return { x, asks, traced, can: asks.canUseTool as unknown as Parameters<typeof askCanUseTool>[0] }
   }
 
+  test('the SDK receives a selected 601-character option label', async () => {
+    const { x, can } = await wire()
+    const label = 'a'.repeat(601)
+    const p = startCanUseTool(can, 'AskUserQuestion', {
+      questions: [{ question: 'Which version?', options: [{ label }, { label: 'Other version' }] }],
+    })
+    const created = await x.relay.expectFrame('card.create')
+    const card = created.card
+    expect(card.kind).toBe('dialog')
+    await x.app.resolveCard(card, 'primary', card.payload_hash, { choice: 0 })
+    expect(await p.answer).toMatchObject({
+      behavior: 'allow',
+      updatedInput: { answers: { 'Which version?': label } },
+    })
+  })
+
   test('a real-shaped ask: the card is posted, the owner taps, the SDK gets the allow', async () => {
     const { x, can, traced } = await wire()
     const p = startCanUseTool(can, 'Bash', { command: 'git status' }, { suggestions: [RULE_UPDATE] })

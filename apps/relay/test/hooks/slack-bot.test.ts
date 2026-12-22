@@ -590,6 +590,26 @@ describe('Slack bot connection (relay)', () => {
         await deliverWith(s, c.id, NEW, payload({}, 'T0NEWTEAM1', 'A0NEWAPP01'))
         expect(extra(c.id)).toMatchObject({ team_id: 'T0NEWTEAM1', bot_app_id: 'A0NEWAPP01' })
       })
+
+      it('with the bot known but its team not, an event signed with the old secret is delivered and teaches no team (#2043)', async () => {
+        const { s, extra, reasons, kinds } = slackRelay()
+        const c = await s.create('slack', { fields: { signing_secret: SIGNING, identity: 'bot' } })
+        const NEW = 'fedcba9876543210fedcba9876543210'
+        await s.api('POST', `/api/connections/${c.id}/credentials`, { fields: { signing_secret: NEW } })
+        // the new secret's first event names no team: the bot and app are learned, the team stays unknown
+        await deliverWith(s, c.id, NEW, { ...payload({}, ''), team_id: undefined })
+        const learned = extra(c.id)
+        expect(learned).toMatchObject({ bot_user_id: BOT, bot_app_id: 'A0EXAMPLE' })
+        expect(learned).not.toHaveProperty('team_id')
+        const res = await deliverWith(s, c.id, SIGNING, payload({ ts: '1900000001.000100' }, 'T0OLDTEAM1'))
+        expect(res.status).toBe(200)
+        expect(extra(c.id)).toEqual(learned) // nothing learned from the old secret
+        expect(reasons(c.id)).not.toContain('old_secret_unlearned') // the unlearned-bot check is not what stopped it
+        expect(await kinds()).toEqual(['slack.bot_dm', 'slack.bot_dm']) // both delivered
+        // the current secret still teaches the team
+        await deliverWith(s, c.id, NEW, payload({ ts: '1900000002.000100' }, 'T0NEWTEAM1'))
+        expect(extra(c.id)).toEqual({ ...learned, team_id: 'T0NEWTEAM1' })
+      })
     })
   })
 })

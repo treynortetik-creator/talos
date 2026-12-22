@@ -1,7 +1,19 @@
 // Test harness: a real Bridge (live mode) wired to the testkit's FakeRelay, with notifications captured in memory.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { type CardT, CLAIM_DEADLINE_MS, CONFIG_PROPOSE_FEATURE, type JwkP256T } from '@talos-app/protocol'
+import {
+  type CardT,
+  CLAIM_DEADLINE_MS,
+  CONFIG_PROPOSE_FEATURE,
+  cardNotice,
+  createPhoneKeys,
+  type JwkP256T,
+  newUlid,
+  shownHash,
+  signActDeviceCert,
+  signNativeAct,
+  signNativeGrant,
+} from '@talos-app/protocol'
 import {
   FakeApp,
   FakeRelay,
@@ -19,6 +31,9 @@ import { createLogger } from '../src/log.ts'
 import type { Notification } from '../src/notify.ts'
 import { startCliHubStub } from './cli-hub-stub.ts'
 import { testTempDir } from './temp-dirs.ts'
+
+/** The harnesses running on each injected clock, so advanceSteps can look after their bridges' relay links through a jump. */
+const harnesses = new WeakMap<object, Set<{ relay: FakeRelay; bridge: Bridge }>>()
 
 /** startHarness's own waits (ms before the testkit's x3): the relay's `ready`, the socket authed, the post-ready config.sync acked. */
 const START_READY_MS = 3000 // expectFrame's default
@@ -142,6 +157,8 @@ export async function startHarness(
     ...opts.bridge,
     apps: { watch, ...(watch || opts.clock ? {} : { tickMs: QUIET_TICK_MS }), ...opts.bridge?.apps },
   })
+  const self = { relay, bridge }
+  if (clock) harnesses.set(clock, (harnesses.get(clock) ?? new Set()).add(self))
   const notes: Notification[] = []
   bridge.setEmit(async (n) => {
     notes.push(n)
@@ -167,6 +184,7 @@ export async function startHarness(
     notes,
     pinned,
     async stop() {
+      if (clock) harnesses.get(clock)?.delete(self)
       await stub?.stop()
       await bridge.stop()
       await app.close()
@@ -267,28 +285,60 @@ export async function eventually(check: () => void | Promise<void>, timeoutMs = 
 /** The bridge pings every 25 s of injected time and the fake relay pongs; silence past this means the last pong has not landed yet. */
 const PONG_DUE_MS = 25_000
 
+type Link = { connected: boolean; silentForMs: number; superseded?: boolean }
+
+const pongLanded = (c: Link) =>
+  waitFor(() => !c.connected || c.silentForMs <= PONG_DUE_MS, 10_000, 'the pong for a clock step', 1)
+
 /**
- * Advances a fake clock in steps so the bridge's heartbeat watchdog (2.5 pings of silence) never trips. Pass the
- * bridge's `client` and each step waits for the pong that step's ping earned, not for a fixed delay: fake time can
- * outrun a late pong by any amount on a loaded box. Without a client it falls back to a short real pause.
+ * Ticks a fake clock until `back` holds. A bridge that lost its link redials on a timer on that clock, so a test that only
+ * waits in real time never sees it return. `limitMs` is real time.
  */
-export async function advanceSteps(
+export async function waitReconnect(
   clock: { advance(ms: number): void },
-  ms: number,
-  step = 20_000,
-  client?: { connected: boolean; silentForMs: number },
+  back: () => boolean,
+  limitMs = 4_000 * waitScale(),
 ) {
+  const start = Date.now()
+  while (!back()) {
+    if (Date.now() - start > limitMs) throw new Error('the bridge did not reconnect after the clock jump')
+    clock.advance(100)
+    await sleep(10)
+  }
+}
+
+/**
+ * Advances a fake clock in steps so the bridge's heartbeat watchdog (2.5 pings of silence) never trips. The bridges
+ * startHarness runs on this clock are looked after by themselves; `client` is for one made another way. Each step waits
+ * for the pong that step's ping earned (fake time can outrun a late pong by any amount on a loaded box), and a bridge
+ * that was connected on entry is connected again on return. A stopped or superseded bridge, or one on a black-holed
+ * relay, is not waited for. Without `client` each step also takes a short real pause.
+ */
+export async function advanceSteps(clock: { advance(ms: number): void }, ms: number, step = 20_000, client?: Link) {
+  const running = () =>
+    [...(harnesses.get(clock) ?? [])].flatMap(({ relay, bridge }) => {
+      const link = bridge.client
+      const gone = () => relay.blackHole || bridge.ctx.closing === true
+      return link && !gone() ? [{ relay, link, gone }] : []
+    })
+  const before = running().filter((r) => r.link.connected)
+  const clientWasUp = client?.connected === true
+  // After a `set` the last frame is long ago, and the next ping tick would drop a healthy link: give it one frame first.
+  for (const { relay, link } of before) {
+    if (link.silentForMs <= PONG_DUE_MS) continue
+    relay.sendToBridge({ type: 'ping', nonce: newUlid() }, { durable: false })
+    await pongLanded(link)
+  }
   for (let left = ms; left > 0; left -= step) {
     clock.advance(Math.min(step, left))
-    if (client)
-      await waitFor(
-        () => !client.connected || client.silentForMs <= PONG_DUE_MS,
-        10_000,
-        'the pong for a clock step',
-        1,
-      )
+    if (client) await pongLanded(client)
     else await sleep(40)
+    for (const { link } of running()) await pongLanded(link)
   }
+  // Only a link lost anyway costs extra fake time. The relay's side counts too: the bridge may not have read a close yet.
+  for (const { relay, link, gone } of before)
+    await waitReconnect(clock, () => (link.connected && relay.bridgeConnected) || link.superseded === true || gone())
+  if (client && clientWasUp) await waitReconnect(clock, () => client.connected || client.superseded === true)
 }
 
 /**
@@ -357,4 +407,30 @@ export function addPinnedDevice(home: string, id = 'd_bbbbbbbbbbbbbbbbbbbb') {
     pinned_at: new Date().toISOString(),
   })
   writeFileSync(p, JSON.stringify(f), { mode: 0o600 })
+}
+
+/** An Approve signed by the phone's act-device key over exactly the words this Mac would have shown for the card, handed to the bridge. */
+export async function certTap(h: Harness, card: CardT, subtitle: string) {
+  const dev = h.app.device
+  const nowMs = Date.now()
+  const keys = await createPhoneKeys()
+  const enclave = await createPhoneKeys() // stands in for the Secure Enclave key
+  const by = { deviceId: dev.deviceId, devicePrivateKey: dev.privateKey, nowMs }
+  const f = await signNativeAct({
+    deviceId: dev.deviceId,
+    id: newUlid(),
+    ts: new Date(nowMs).toISOString(),
+    grant: await signNativeGrant({ ...by, encPub: keys.encPub, actPub: keys.actPub }),
+    cert: await signActDeviceCert({ ...by, actPub: enclave.actPub }),
+    body: {
+      a: 'approve',
+      shown_v: '3',
+      card_id: card.id,
+      payload_hash: card.payload_hash,
+      shown: shownHash(cardNotice(card).text, subtitle),
+    },
+    actPrivateKey: enclave.act.privateKey,
+  })
+  h.relay.sendToBridge({ ...f, relay: { seq: 1, received_at: new Date(nowMs).toISOString() } }, { durable: true })
+  return f
 }

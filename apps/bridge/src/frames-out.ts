@@ -78,6 +78,13 @@ export const ackFrame = (now: number, ref: string, stage: 'delivered' | 'consume
   stage,
 })
 
+/** Asks the relay to send these undelivered or unconsumed frames again (at most 200 ids; the relay ignores ids it no longer has). */
+export const replayRequestFrame = (now: number, ids: string[]): Of<'replay.request'> => ({
+  ...env(now),
+  type: 'replay.request',
+  ids,
+})
+
 export const errorFrame = (
   now: number,
   code: Of<'error'>['code'],

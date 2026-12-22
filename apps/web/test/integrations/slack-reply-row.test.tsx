@@ -64,11 +64,12 @@ describe('the row appears only when the bridge wrote slack_reply', () => {
 })
 
 describe('status words and where to set the token up', () => {
-  it('none, on Linux: says there is no token and shows the command with the connection id', async () => {
-    const { id } = await rig({ reply: {} })
+  it('none, from an older bridge that says Linux: says there is no token and, as for an unknown computer, names no command', async () => {
+    await rig({ reply: {} })
     const row = screen.getByTestId('slack-reply-row')
     expect(row.textContent).toMatch(/No bot token is saved on this computer/)
-    expect(row.textContent).toContain(`talos-app slack bot-token ${id}`)
+    expect(row.textContent).toContain('Set it up on the computer your agent runs on.')
+    expect(row.textContent).not.toMatch(/talos-app/)
   })
 
   it('on a Mac it points at Talos Settings and never shows a command', async () => {
@@ -80,9 +81,9 @@ describe('status words and where to set the token up', () => {
     expect(row.textContent).not.toMatch(/talos-app/)
   })
 
-  it('on a Windows PC it shows the command; with no host heard it shows none (it could be a Mac)', async () => {
+  it("an older bridge's 'windows', and no host heard, both show no command (it could be a Mac)", async () => {
     await rig({ reply: {}, host: 'host/windows' })
-    expect(screen.getByTestId('slack-reply-row').textContent).toContain('talos-app slack bot-token')
+    expect(screen.getByTestId('slack-reply-row').textContent).not.toMatch(/talos-app/)
     cleanup()
     localStorage.clear()
     await rig({ reply: {}, host: null })
@@ -106,11 +107,12 @@ describe('status words and where to set the token up', () => {
     expect(screen.getByTestId('slack-reply-row').textContent).toContain('you approve each reply on a card')
   })
 
-  it('invalid: the token stopped working, and the way to save a new one is shown', async () => {
-    const { id } = await rig({ status: 'invalid' })
+  it('invalid: the token stopped working, and it says to save a new one', async () => {
+    await rig({ status: 'invalid' })
     const row = screen.getByTestId('slack-reply-row')
     expect(row.textContent).toMatch(/stopped working/)
-    expect(row.textContent).toContain(`talos-app slack bot-token ${id}`)
+    expect(row.textContent).toContain('Save a new one.')
+    expect(row.textContent).not.toMatch(/talos-app/)
   })
 
   it("another connection's status is not this one's", async () => {

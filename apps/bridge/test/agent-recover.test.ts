@@ -513,3 +513,62 @@ describe('agent.recover at the bridge', () => {
     expect(ra.text).not.toMatch(/will restart|within|seconds|menu/i) // no time, and no line on the Mac to look for
   })
 })
+
+describe('a restart tap from before the agent’s last restart', () => {
+  const MIN = 60_000
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const mark = (hh: Harness, v: unknown) => writeFileSync(join(hh.home, 'restart-proof-mark.json'), JSON.stringify(v))
+  const check = (hh: Harness, outcome: string, at: string) =>
+    writeFileSync(
+      join(hh.home, 'main-restart-check.json'),
+      JSON.stringify({ v: 1, at, will_return: true, reasons: [], last: { control_id: newUlid(), at, outcome } }),
+    )
+  const tap = async (hh: Harness, ts: number) => {
+    const f = await hh.app.sign({ ...mkFrame('agent.recover'), ts: iso(ts), control_id: newUlid(), action: 'restart' })
+    hh.relay.sendToBridge(f)
+    return hh.relay.expectFrame('agent.recover.result', (x) => x.control_id === f.control_id)
+  }
+
+  test('older than, or the same as, the newest tap that restarted it: not run, and the phone is told', async () => {
+    const hh = await up()
+    const now = Date.now()
+    mark(hh, { v: 1, signed_ms: now - MIN })
+    for (const ts of [now - 4 * MIN, now - MIN - 1, now - MIN]) {
+      const res = await tap(hh, ts)
+      expect(res).toMatchObject({ ok: false, code: 'control_stale' })
+      expect(res.text).toContain('already restarted')
+      expect(existsSync(requestFile(hh))).toBe(false)
+    }
+    expect((await tap(hh, now)).ok).toBe(true)
+    expect(existsSync(requestFile(hh))).toBe(true)
+  })
+
+  test('sent before the agent came back from any restart: not run; one sent after is', async () => {
+    const hh = await up()
+    const now = Date.now()
+    check(hh, 'came_back', iso(now - MIN))
+    expect(await tap(hh, now - 2 * MIN)).toMatchObject({ ok: false, code: 'control_stale' })
+    expect(existsSync(requestFile(hh))).toBe(false)
+    expect((await tap(hh, now)).ok).toBe(true)
+  })
+
+  test('a restart that was refused or stalled, a time in the future, or a file that does not read holds nothing back', async () => {
+    const hh = await up()
+    const now = Date.now()
+    const says: (() => void)[] = [
+      () => check(hh, 'refused', iso(now)),
+      () => check(hh, 'stalled', iso(now)),
+      () => check(hh, 'came_back', iso(now + 60 * MIN)),
+      () => writeFileSync(join(hh.home, 'main-restart-check.json'), '{'),
+      () => mark(hh, { v: 1, signed_ms: now + 60 * MIN }),
+      () => mark(hh, { v: 2, signed_ms: now }),
+      () => mark(hh, 'junk'),
+    ]
+    for (const say of says) {
+      rmSync(requestFile(hh), { force: true })
+      say()
+      expect((await tap(hh, now - 1_000)).ok).toBe(true)
+      expect(existsSync(requestFile(hh))).toBe(true)
+    }
+  })
+})

@@ -839,11 +839,11 @@ out="$(runtty -- "$(BIN)" update --agent "$B" --source "$SRC14" 2>&1)"; rc=$?
 { [ "$rc" = 4 ] && <<<"$out" grep -qi 'undoing it failed' && ! <<<"$out" grep -q 'as it was'; } && ok "R2-3: a catch-up whose undo fails exits 4 (HALF) and does not claim the folder is as it was" || no "R2-3: failed undo reported as success (rc=$rc)" "$out"
 
 # ================================================================ 13. the update refreshes the installed Chronos when its copy differs from the checkout
-# A tiny "app" repo whose apps/chronos holds the real bin lib ui hooks examples systemd, the real refresh-live.sh and a STUB install.sh that logs
+# A tiny "app" repo whose apps/chronos holds the real bin lib ui hooks examples, the real refresh-live.sh and a STUB install.sh that logs
 # (and copies those folders like the real one, unless it is told to fail before its copy); the live copy, the tick plist, the record and the
 # config sit under the sandbox HOME, so no real launchd, systemd or ~/.local/share/chronos is ever touched. The sandbox is a Mac (stand-in OS).
-export CHRONOS_TEST_MODE=1 CHRONOS_REFRESH_OS=Darwin CHRONOS_LAUNCHAGENTS_DIR="$HOME/Library/LaunchAgents" CHRONOS_LAUNCHCTL="$SB/chron-launchctl" CHRONOS_REFRESH_DEADLINE_S=3
-CH="$SB/chron"; RC_DIR="$HERE/../../apps/chronos"; RL="$RC_DIR/refresh-live.sh"; CHD="bin lib ui hooks examples systemd"; LIVE="$HOME/.local/share/chronos"
+export CHRONOS_TEST_MODE=1 CHRONOS_LAUNCHAGENTS_DIR="$HOME/Library/LaunchAgents" CHRONOS_LAUNCHCTL="$SB/chron-launchctl" CHRONOS_REFRESH_DEADLINE_S=3
+CH="$SB/chron"; RC_DIR="$HERE/../../apps/chronos"; RL="$RC_DIR/refresh-live.sh"; CHD="bin lib ui hooks examples"; LIVE="$HOME/.local/share/chronos"
 export CH_LOG="$SB/chron-install.log" CH_RC="$SB/chron-rc" CH_HOME="$SB/chron-home" CH_UNLOADED="$SB/chron-unloaded" CH_CFG="$SB/chron-cfg"
 printf '#!/bin/bash\n[ "$1" = print ] && [ ! -e "$CH_UNLOADED" ] && exit 0\nexit 1\n' > "$CHRONOS_LAUNCHCTL"; chmod +x "$CHRONOS_LAUNCHCTL"
 cat > "$SB/chron-install.stub" <<'STUB'
@@ -852,7 +852,7 @@ echo "install $*" >> "$CH_LOG"
 [ -e "$CH_HOME/PAUSED" ] && echo "held: $(cat "$CH_HOME/PAUSED")" >> "$CH_LOG"
 echo "due: $(CHRONOS_NOW=2026-10-05T09:30 python3 "$(dirname "$0")/bin/chronos" due)" >> "$CH_LOG"
 rc="$(cat "$CH_RC" 2>/dev/null || echo 0)"
-case "$rc" in 2|10|13) ;; *) for d in bin lib ui hooks examples systemd; do rm -rf "$HOME/.local/share/chronos/$d"; cp -R "$(dirname "$0")/$d" "$HOME/.local/share/chronos/$d"; done ;; esac
+case "$rc" in 2|10|13) ;; *) for d in bin lib ui hooks examples; do rm -rf "$HOME/.local/share/chronos/$d"; cp -R "$(dirname "$0")/$d" "$HOME/.local/share/chronos/$d"; done ;; esac
 exit "$rc"
 STUB
 # Each scenario starts from the same committed app checkout. Unpack a private copy, including its Git objects.
@@ -926,7 +926,7 @@ chron_world 1 1; echo 10 > "$CH_RC"; out="$(chron_upd)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(ownerline)" = "$(LC 'its installer stopped')" ] && grep -q 'exit 10' "$LOGF" && grep -q 'were NOT refreshed' "$LOGF" && grep -qF 'install.sh --copy' "$LOGF" && [ "$(cur)" = "releases/$V2" ]; } && ok "the installer fails before its copy (exit 10): the same short line, the log says nothing was refreshed and why, the update is kept" || no "a before-copy failure was not reported plainly (rc=$rc)" "$out"
 # the Mac app's helper runs it with a clean environment (no XDG variable, a short PATH): the log is at the same real path
 chron_world 1 1; echo 14 > "$CH_RC"; rm -f "$LOGF"; echo "# stale" >> "$LIVE/lib/chronoslib.py"
-out="$(env -i HOME="$HOME" PATH="$PATH" CHRONOS_TEST_MODE=1 CHRONOS_REFRESH_OS=Darwin CHRONOS_LAUNCHAGENTS_DIR="$CHRONOS_LAUNCHAGENTS_DIR" CHRONOS_LAUNCHCTL="$CHRONOS_LAUNCHCTL" CH_LOG="$CH_LOG" CH_RC="$CH_RC" CH_HOME="$CH_HOME" /bin/bash "$CH/mine/apps/chronos/refresh-live.sh" 2>/dev/null)"
+out="$(env -i HOME="$HOME" PATH="$PATH" CHRONOS_TEST_MODE=1 CHRONOS_LAUNCHAGENTS_DIR="$CHRONOS_LAUNCHAGENTS_DIR" CHRONOS_LAUNCHCTL="$CHRONOS_LAUNCHCTL" CH_LOG="$CH_LOG" CH_RC="$CH_RC" CH_HOME="$CH_HOME" /bin/bash "$CH/mine/apps/chronos/refresh-live.sh" 2>/dev/null)"
 { [ "$out" = "$(LC 'its installer stopped')" ] && [ -s "$LOGF" ] && grep -qF 'install.sh --copy' "$LOGF"; } && ok "run with a clean environment (as the Mac app's helper does), the line names a log that exists and holds the command" || no "the log named in the line was not written in a clean environment" "$out"
 # a hold a killed refresh left behind is lifted even when the copy is current; two refreshes at once do not overlap
 aged(){ python3 -c 'import os, sys, time; t = time.time() - int(sys.argv[2]) * 60; os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
@@ -946,9 +946,6 @@ chron_world 1 1; rm -f "$CHRONOS_LAUNCHAGENTS_DIR/io.github.chronos.ui.plist"; o
 { [ "$rc" = 0 ] && grep -qx 'install --copy --quiet --no-ui' "$CH_LOG"; } && ok "an install made with --no-ui (no UI agent on a Mac) is refreshed with --no-ui, so the UI is not added back" || no "a --no-ui install was refreshed without --no-ui (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
 chron_world 1 1; printf '{"ui_port": 5151, "workspace": "~/my-ws", "state_dir": "%s", "home_dir": "%s", "jobs_file": "%s/jobs.json", "jobs_dir": "%s/jobs"}\n' "$SB/chron-state" "$CH_HOME" "$CH_CFG" "$CH_CFG" > "$HOME/.config/chronos/config.json"; out="$(chron_upd)"; rc=$?
 { [ "$rc" = 0 ] && grep -qx "install --copy --quiet --workspace $HOME/my-ws --port 5151" "$CH_LOG"; } && ok "a custom port and workspace in the config are passed on to the installer" || no "a custom port or workspace was not kept (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
-chron_world 1 1; printf '[Unit]\n' > "$SB/chron-units.service"; mkdir -p "$SB/chron-units"; printf 'ExecStart=/bin/bash "%s/bin/chronos-tick.sh"\n' "$LIVE" > "$SB/chron-units/chronos-tick.service"
-out="$(CHRONOS_REFRESH_OS=Linux CHRONOS_SYSTEMD_DIR="$SB/chron-units" CHRONOS_SYSTEMCTL=true chron_upd)"; rc=$?
-{ [ "$rc" = 0 ] && grep -qx 'install --copy --quiet --no-ui' "$CH_LOG"; } && ok "on Linux (a systemd unit that runs the copy; the installer never makes a UI service) the refresh passes --no-ui" || no "the Linux refresh did not pass --no-ui (rc=$rc)" "$(cat "$CH_LOG" 2>/dev/null)"
 chron_world 1 1; echo '{ not json' > "$HOME/.config/chronos/config.json"; out="$(chron_upd)"; rc=$?
 { [ "$rc" = 0 ] && [ "$(installs)" = 0 ] && [ "$(ownerline)" = "$(LB "couldn't read its settings")" ] && grep -q 'refresh-live.sh' "$LOGF" && [ "$(cur)" = "releases/$V2" ]; } \
   && ok "a config that cannot be read: no guess, no refresh, said plainly, the update still succeeds" || no "an unreadable config was guessed at (rc=$rc)" "$out"
@@ -959,7 +956,7 @@ out="$(TALOS_CHRONOS_REFRESH_LIMIT_S=2 python3 -c 'import sys; sys.path.insert(0
 out="$(SLEEP_S=3 python3 -c 'import os, signal, sys, threading; sys.path.insert(0, sys.argv[1]); import _update_app as U; threading.Timer(1.0, lambda: os.kill(os.getpid(), signal.SIGINT)).start(); U.chronos_refresh(sys.argv[2]); print("returned")' "$KIT/scripts" "$SB/chronpy" 2>&1)"; rc=$?
 for _ in $(seq 1 300); do [ -e "$SB/chronpy-done" ] && break; sleep 0.1; done      # the refresh finishes by itself (polled, not a fixed wait)
 { [ "$rc" = 0 ] && <<<"$out" grep -q 'returned' && <<<"$out" grep -qxF "$(LC 'the update was interrupted')" && grep -qF 'refresh-live.sh' "$LOGF" && [ -e "$SB/chronpy-done" ]; } && ok "Ctrl-C while the scheduler is being refreshed does not stop the copy halfway: the refresh finishes by itself, the update says so in one short line and the log holds the rest" || no "an interrupt stopped the refresh or the update (rc=$rc)" "$out"
-unset CHRONOS_TEST_MODE CHRONOS_REFRESH_OS CHRONOS_LAUNCHAGENTS_DIR CHRONOS_LAUNCHCTL CHRONOS_REFRESH_DEADLINE_S
+unset CHRONOS_TEST_MODE CHRONOS_LAUNCHAGENTS_DIR CHRONOS_LAUNCHCTL CHRONOS_REFRESH_DEADLINE_S
 
 export HOME="$REALHOME"
 echo "  update: PASS $PASS FAIL $FAIL"

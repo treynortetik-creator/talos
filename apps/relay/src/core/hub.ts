@@ -15,6 +15,7 @@ import {
   isQuiet,
   newUlid,
   type PresenceT,
+  sentConfigWithDefaults,
   type ThreadT,
   V2_READ_OWNER_FRAME_TYPES,
   V2_READ_RESPONSE_FOR,
@@ -32,18 +33,18 @@ import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { EphemeralRouter } from './ephemeral.ts'
 import { BridgeFeatures, bridgeMainPresence, forBridge, isBridgeSuperseded, setBridgeSuperseded } from './features.ts'
 import { fitDigest } from './fit.ts'
+import { HelperRestart, textFor } from './helper-restart.ts'
 import { type AppConnCtx, appConnFrames, appWidthOf } from './hub-app-conn.ts'
 import { type AppFramesCtx, appFrames } from './hub-app-frames.ts'
 import { type BridgeConnCtx, bridgeConnFrames } from './hub-bridge-conn.ts'
 import { type BridgeFramesCtx, bridgeFrames } from './hub-bridge-frames.ts'
-import type { CardsCtx } from './hub-cards.ts'
-import { cardsFrames } from './hub-cards.ts'
+import { type CardsCtx, cardsFrames } from './hub-cards.ts'
 import type { ChatCtx } from './hub-chat.ts'
 import type { ConfigCtx } from './hub-config.ts'
-import { countsUnread, errName, HubTimers, resendPass, runHooks, threadOf } from './hub-helpers.ts'
-import type { HistoryCtx } from './hub-history.ts'
-import { historyFrames } from './hub-history.ts'
-import { appReader, type ReadyCtx, readyFrames } from './hub-ready.ts'
+import { countsUnread, errName, HubTimers, resendPass, runHooks, someoneAtScreen, threadOf } from './hub-helpers.ts'
+import { type HistoryCtx, historyFrames } from './hub-history.ts'
+import { type ReadyCtx, readyFrames } from './hub-ready.ts'
+import { runHandlers } from './hub-run-handlers.ts'
 import { StatusTimers } from './hub-status.ts'
 import {
   type AppConn,
@@ -53,14 +54,13 @@ import {
   type BridgeHandler,
   CONSUMABLE,
   DEAD_MS,
-  FrameRejected,
+  type FrameRejected,
   HISTORY_FRAME_ID_MS,
   HISTORY_REQ_TTL_MS,
   type HubDeps,
   noteRef,
   PAIRING_OUT,
   PING_MS,
-  PRESENCE_WINDOW_MS,
   pingDue,
   REF_TTL_MS,
   RESEND_MS,
@@ -68,8 +68,8 @@ import {
   SESSION_STOPPED_AFTER_MS,
   TWO_STAGE_KEY,
 } from './hub-types.ts'
-import type { UndeliveredCtx } from './hub-undelivered.ts'
-import { undeliveredFrames } from './hub-undelivered.ts'
+import { type UndeliveredCtx, undeliveredFrames } from './hub-undelivered.ts'
+import { cardEvent, forgetTook } from './push-took.ts'
 import { READ_ANSWER_MS, READ_BUCKETS } from './read-buckets.ts'
 import { ScheduleRouter } from './schedules.ts'
 import type { Store, StoredFrame } from './store.ts'
@@ -105,6 +105,8 @@ export class Hub implements Bus {
   private resendLong = false
   private stopped = false
   private config: ReturnType<Store['getConfig']>
+  /** `config` as the Mac sent it: only for the apps' `ready` (deviceConfig). The relay itself reads `config`. */
+  private sentConfig: object | null
   /** The shared request router for ephemeral reads (docs/V2-FEATURES.md V1.3); Schedules' request map lives in it. */
   readonly ephemeral: EphemeralRouter
   /** MCP Apps request routing (core/apps.ts): app.request to the bridge, app.response back to the asking socket. */
@@ -127,8 +129,10 @@ export class Hub implements Bus {
 
   /** When this hub started; a bridge cannot have been gone longer than this process has been up (see presence()). */
   private readonly upSince: number
+  readonly helperRestart: HelperRestart
   constructor(private d: HubDeps) {
     this.timers = new HubTimers(d.clock)
+    this.helperRestart = new HelperRestart(d.clock, this, d.store, () => this.broadcastPresence())
     this.alarms = new BridgeAlarms({
       clock: d.clock,
       notify: (intent) => this.notify(intent),
@@ -136,6 +140,7 @@ export class Hub implements Bus {
     })
     this.upSince = d.clock.now()
     this.config = d.store.getConfig()
+    this.sentConfig = d.store.getSentConfig()
     this.bridgeFeatures = new BridgeFeatures(d.store)
     this.readLimits = new RateLimiter(d.clock)
     this.status = new StatusTimers(d, {
@@ -220,6 +225,7 @@ export class Hub implements Bus {
       acceptOwner: (a, frame, raw, threadId, extraKeys, alsoWrite) =>
         this.acceptOwner(a, frame, raw, threadId, extraKeys, alsoWrite),
       sendApp: (a, frame) => this.sendApp(a, frame),
+      clearNeedsYou: (threadId, since) => this.status.clearNeedsYou(threadId, since),
       fanOut: (frame, onlyDeviceId, except) => this.fanOut(frame, onlyDeviceId, except),
     }
     this.cardsCtx = {
@@ -230,6 +236,7 @@ export class Hub implements Bus {
         this.acceptOwner(a, frame, raw, threadId, extraKeys, alsoWrite),
       appError: (a, code, message, ref) => this.appError(a, code, message, ref),
       sendApp: (a, frame) => this.sendApp(a, frame),
+      clearNeedsYou: (threadId) => this.status.clearNeedsYou(threadId),
       fanOut: (frame, onlyDeviceId, except) => this.fanOut(frame, onlyDeviceId, except),
       stampForApps: (frame) => this.stampForApps(frame),
       enqueueRow: (stamped, ttlMs) => this.enqueueRow(stamped, ttlMs),
@@ -243,6 +250,7 @@ export class Hub implements Bus {
     }
     this.configCtx = {
       d,
+      helperRestart: this.helperRestart,
       ownerDeviceOk: (a, deviceId, frameId) => this.ownerDeviceOk(a, deviceId, frameId),
       acceptOwner: (a, frame, raw, threadId, extraKeys, alsoWrite, audience) =>
         this.acceptOwner(a, frame, raw, threadId, extraKeys, alsoWrite, audience),
@@ -285,7 +293,7 @@ export class Hub implements Bus {
       readyExtras: this.readyExtras,
       presence: () => this.presence(),
       bridgeHas: (feature) => this.bridgeFeatures.has(feature),
-      cfg: () => this.cfg(),
+      deviceConfig: () => this.deviceConfig(),
       threads: () => this.threads(),
     }
     this.appConnCtx = {
@@ -367,8 +375,9 @@ export class Hub implements Bus {
       browser: this.browser,
       schedules: this.schedules,
       getConfig: () => this.config,
-      setConfig: (config) => {
+      setConfig: (config, sent) => {
         this.config = config
+        this.sentConfig = sent
       },
       cfg: () => this.cfg(),
       sendBridge: (frame) => this.sendBridge(frame),
@@ -427,10 +436,14 @@ export class Hub implements Bus {
    */
   private notify(intent: Parameters<HubDeps['push']['notify']>[0], rich?: RichPushInput): void {
     const cardId = intent.template === 'needs_you' ? intent.card_id : undefined
+    if (cardId) forgetTook(this.d.store, cardEvent(cardId))
+    const opts = { ...(rich ? { rich } : {}), ...(cardId ? { events: [cardEvent(cardId)] } : {}) }
     this.d.push
-      .notify(intent, rich ? { rich } : undefined)
+      .notify(intent, opts)
       .then((res) => {
-        if (cardId && needsYouRefused(res)) markNeedsYouOwed(this.d.store, cardId, this.d.clock.now())
+        if (!cardId) return
+        if (needsYouRefused(res)) markNeedsYouOwed(this.d.store, cardId, this.d.clock.now())
+        else forgetTook(this.d.store, cardEvent(cardId))
       })
       .catch((e) => this.d.log.error({ err: errName(e), template: intent.template }, 'push failed'))
   }
@@ -441,18 +454,13 @@ export class Hub implements Bus {
   private cfg() {
     return this.config ?? DEFAULT_AGENT_CONFIG
   }
+  /** The synced config with what a newer Mac sent and this build does not know; null before the first sync. Devices only. */
+  private deviceConfig() {
+    return this.config && sentConfigWithDefaults(this.sentConfig ?? this.config, this.config)
+  }
 
-  /**
-   * Someone is at a screen right now: an authed socket that is visible AND showed activity within the presence window
-   * (PRESENCE_WINDOW_MS). A tab left open on a Mac, or a screen left on with nobody there, stops muting pushes once the
-   * window passes. An older app that never reports activity counts for at most one window after its last visibility frame.
-   */
   anyVisible(): boolean {
-    const now = this.d.clock.now()
-    const window = this.d.presenceWindowMs ?? PRESENCE_WINDOW_MS
-    for (const a of this.apps.values())
-      if (a.authed && !a.limited && a.visible && now - a.activeAt < window) return true
-    return false
+    return someoneAtScreen(this.apps.values(), this.d.clock.now(), this.d.presenceWindowMs)
   }
   bridgeOnline(): boolean {
     return Boolean(this.bridge?.authed)
@@ -563,14 +571,14 @@ export class Hub implements Bus {
       if (!this.refreshPairing(a)) continue
       if (a.limited && !PAIRING_OUT.has(type)) continue
       if (a.wideFeatures && wide === undefined) wide = this.bridgeFeatures.widenText(frame, text)
-      a.conn.send(a.wideFeatures ? (wide as string) : text)
+      a.conn.send(textFor(a, a.wideFeatures ? (wide as string) : text))
     }
   }
 
   private sendApp(a: AppConn, frame: Record<string, unknown>): void {
     const full = this.complete(frame)
     if (a.limited && !PAIRING_OUT.has(String(full.type))) return
-    a.conn.send(JSON.stringify(a.wideFeatures ? this.bridgeFeatures.widen(full) : full))
+    a.conn.send(textFor(a, JSON.stringify(a.wideFeatures ? this.bridgeFeatures.widen(full) : full)))
   }
 
   /**
@@ -677,7 +685,8 @@ export class Hub implements Bus {
       queue_depth: this.d.store.outboxDepth(),
       ...this.bridgeFeatures.presence(),
       ...(isBridgeSuperseded(this.d.store) ? { superseded: true } : {}),
-      ...(this.bridgeOnline() ? bridgeMainPresence(this.d.store) : {}), // Main's state: only from a live bridge
+      // Main's state only from a live bridge; without one, whether the Mac can still restart it
+      ...(this.bridgeOnline() ? bridgeMainPresence(this.d.store) : this.helperRestart.presence()),
     }
   }
 
@@ -800,26 +809,8 @@ export class Hub implements Bus {
     frame: Frame,
     raw: Record<string, unknown>,
     strict = false,
-  ): Promise<boolean | FrameRejected> {
-    const hs = this.appHandlers.get(frame.type)
-    if (!hs) return true
-    let ok = true
-    const ctx: AppFrameContext = {
-      socketId: a.id,
-      deviceId: a.deviceId,
-      raw,
-      reply: (f) => this.sendApp(a, f),
-    }
-    for (const h of hs) {
-      try {
-        await h(frame as never, ctx)
-      } catch (e) {
-        if (strict && e instanceof FrameRejected) return e
-        this.d.log.error({ err: errName(e), type: frame.type }, 'app frame handler failed')
-        if (strict) ok = false
-      }
-    }
-    return ok
+  ): Promise<boolean | FrameRejected | 'skipped'> {
+    return runHandlers(this.appHandlers.get(frame.type), a, frame, raw, strict, (f) => this.sendApp(a, f), this.d.log)
   }
 
   // ---- bridge socket ---------------------------------------------------------------------------------------------

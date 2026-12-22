@@ -20,7 +20,7 @@ describe('never connected', () => {
     expect(presenceMacState(true, null, NOW)).toBeNull()
   })
   it('macMessage never: Not connected yet and one step, for every host, with no sleep or Claude wording', () => {
-    for (const host of ['mac', 'windows', 'linux', null] as const) {
+    for (const host of ['mac', null] as const) {
       const m = macMessage('never', { host })
       expect(m.cause, `${host}`).toMatch(/^Not connected yet/)
       expect(m.cause, `${host}`).not.toMatch(/never/i) // the server cannot know "never"

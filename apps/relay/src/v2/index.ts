@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { requireCsrf, requireSession } from '../auth/contract.ts'
 import { bugInboxRoutes } from '../core/bug-inbox.ts'
 import { bugReportRoutes } from '../core/bug-reports.ts'
+import { helperRestartRoutes } from '../core/helper-restart-routes.ts'
 import { pageRoutes } from '../core/pages.ts'
 import { problemRoutes } from '../core/problems.ts'
 import { runtimeOf } from '../core/runtime.ts'
@@ -41,3 +42,6 @@ routes.route('/', bugInboxRoutes)
 
 // Org pages, phase 1 (docs/ORG-PAGES-SPEC.md): core/pages.ts
 routes.route('/', pageRoutes)
+
+// Restart agent while its bridge is down: core/helper-restart.ts
+routes.route('/', helperRestartRoutes)

@@ -39,8 +39,6 @@ import { INSTRUCTIONS_ENTRY, instructionsDigest, type LaunchSpecInputs, launchSp
 import { writeLockedMcp } from './locked-mcp.ts'
 import { mainAutoMemory } from './main-auto-memory.ts'
 import { bypassRuledOut, mainMode } from './main-mode.ts'
-import { rootedHookDir } from './rooted-kit.ts'
-import { rootedTrust } from './rooted-trust.ts'
 import { strictlyInside } from './sub-thread-folder.ts'
 import { workerAllowRules } from './worker-allow.ts'
 import { prepareWorkerFolder, stateWhere } from './worker-folder-prep.ts'
@@ -602,9 +600,6 @@ export function workerPlanner(given: PlannerInputs) {
     const sources = isAgentFolder ? (mainSources === null ? null : [...mainSources].sort().join(',') || null) : 'user'
     if (isAgentFolder && mainSources !== null && mainSources.size === 0)
       return refuse("Main's --setting-sources loads no settings at all, which a thread session cannot be held to")
-    // rooted (a Talos distro): root's file runs where it is, never a copy the talos user could overwrite (Fable R2-3)
-    const rootedDir = rootedHookDir()
-    const rooted = rootedDir !== null
     const hook = threadHook(i, p, fences)
     if ('problem' in hook) {
       audit?.('worker_hook_missing', { thread: p.thread.id, why: hook.problem })
@@ -639,7 +634,6 @@ export function workerPlanner(given: PlannerInputs) {
     try {
       const sessionRules = sessionSettingsRules(i, read, [...fences, ...chain], !sw.threadFence)
       const inputs: WorkerInputs = {
-        rooted,
         threadFence: sw.threadFence,
         threadId: p.thread.id,
         sessionId: p.sessionId,
@@ -694,8 +688,7 @@ export function workerPlanner(given: PlannerInputs) {
         settingSources: sources,
         outsideAgentFolder: !isAgentFolder,
         inAgentFolder: isAgentFolder,
-        rootedHookDir: rootedDir,
-        ...rootedTrust(rooted ? hook : null, inputs, i.agentDir),
+        exactProjectMcp: true,
       })
       if (!p.dry) {
         prepareWorkerFolder(i, p.thread, audit, stateFolder, sharedOk, stateFence)

@@ -194,7 +194,12 @@ struct CompanionPhraseTests {
   @Test func sharedPhrasesPassThePushBuildersTemplates() {
     #expect(NotificationPolicy.isPushPhrase(CompanionBubble.sessionStopped(agent: "Talos").text))
     #expect(NotificationPolicy.isPushPhrase(CompanionBubble.overnight(items: 12).text))
+    #expect(NotificationPolicy.isPushPhrase(CompanionBubble.overnight(items: 1).text))
     #expect(NotificationPolicy.isPushPhrase(CompanionBubble.sessionStopped(agent: "\u{202E}x\ny").text))
+  }
+
+  @Test func oneOvernightItemIsSingular() {
+    #expect(CompanionBubble.overnight(items: 1).text == "Overnight: 1 item")
   }
 
   @Test func overnightIsBounded() {

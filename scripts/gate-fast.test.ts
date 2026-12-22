@@ -920,7 +920,7 @@ describe('gate.sh plans every test that reads a changed file (90eda966 and bc690
   // the names are put together here, so no test file's name is written out whole in this file: a test that names another
   // test file is planned whenever that one changes (this one would run on every change to the readers below)
   const tests = (dir: string, ...names: string[]) => names.map((n) => `${dir}/${n}.test.ts`)
-  const CORE = tests('scripts', 'install-bughunt', 'kit-update', 'root-install', 'uninstall-bughunt')
+  const CORE = tests('scripts', 'install-bughunt', 'root-install', 'uninstall-bughunt')
   const AUTH_TEST = `apps/relay/test/auth/${['enroll', 'session'].join('-')}.test.ts`
 
   it('a changed bridge source file runs real-file.test.ts, which walks all of src without naming a file (90eda966)', () => {
@@ -1135,7 +1135,6 @@ describe('the cross-file readers say what they read with // gate-reads: (the pla
       'root-install',
       'install-bughunt',
       'uninstall-bughunt',
-      'kit-update',
     ],
   ].flatMap(([dir, ...names]) => names.map((n) => `${dir}/${n}.test.ts`))
 

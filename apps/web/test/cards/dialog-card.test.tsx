@@ -1,5 +1,6 @@
 // The needs-you card for a Claude Code dialog (trust, MCP consent, login): one real button per option as read from the screen,
 // the answered, pressing, nothing-pressed, closed and expired states, and the same hidden-character treatment as every card.
+
 import {
   type CardT,
   composeDialogCard,
@@ -12,6 +13,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ThreadScreen } from '../../src/features/threads/ThreadScreen.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, renderWith as renderThread, renderWith, setup, setup as setupThread } from './helpers.tsx'
 
 const NOW = Date.now()
@@ -160,7 +162,7 @@ describe('a waiting dialog card', () => {
   it('pressing an option sends one signed-card resolve carrying that index and the rendered hash', async () => {
     const card = dialogCard()
     const client = show(card)
-    fireEvent.click(buttons()[1] as HTMLElement)
+    fireEvent.click(armed(buttons()[1] as HTMLElement))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     const f = client.sent.find((x) => x.type === 'card.resolve') as Record<string, unknown>
     expect(f).toMatchObject({ card_id: card.id, action: 'primary', choice: 1, payload_hash: card.payload_hash })
@@ -169,7 +171,7 @@ describe('a waiting dialog card', () => {
   it('the login button sends no choice', async () => {
     const card = dialogCard(loginDialog())
     const client = show(card)
-    fireEvent.click(buttons()[0] as HTMLElement)
+    fireEvent.click(armed(buttons()[0] as HTMLElement))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     const f = client.sent.find((x) => x.type === 'card.resolve') as Record<string, unknown>
     expect(f.action).toBe('primary')
@@ -181,8 +183,8 @@ describe('a waiting dialog card', () => {
     const client = show(card)
     const spy = vi.spyOn(client, 'resolveCard')
     const b = buttons()[1] as HTMLElement
-    fireEvent.click(b)
-    fireEvent.click(b)
+    fireEvent.click(armed(b))
+    fireEvent.click(armed(b))
     await waitFor(() => expect(spy).toHaveBeenCalled())
     expect(spy).toHaveBeenCalledTimes(1)
   })
@@ -191,7 +193,7 @@ describe('a waiting dialog card', () => {
     const card = dialogCard()
     const client = show(card)
     vi.spyOn(client, 'resolveCard').mockRejectedValue(new TalosClientError('card_not_pending'))
-    fireEvent.click(buttons()[1] as HTMLElement)
+    fireEvent.click(armed(buttons()[1] as HTMLElement))
     expect((await screen.findByRole('alert')).textContent).toBe('This card was already decided.')
   })
 })
@@ -395,7 +397,7 @@ describe('the development-channels card', () => {
   it('tapping the first button sends choice 0, and Exit sends choice 1, with the rendered hash', async () => {
     const card = dialogCard(devDialog())
     const client = show(card)
-    fireEvent.click(buttons()[0] as HTMLElement)
+    fireEvent.click(armed(buttons()[0] as HTMLElement))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.find((x) => x.type === 'card.resolve')).toMatchObject({
       card_id: card.id,
@@ -408,7 +410,7 @@ describe('the development-channels card', () => {
   it('Exit sends choice 1', async () => {
     const card = dialogCard(devDialog())
     const client = show(card)
-    fireEvent.click(buttons()[1] as HTMLElement)
+    fireEvent.click(armed(buttons()[1] as HTMLElement))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.find((x) => x.type === 'card.resolve')).toMatchObject({ choice: 1 })
   })
@@ -440,7 +442,7 @@ describe('the agent question card with a free-text option', () => {
     const client = show(card)
     const box = screen.getByRole('textbox', { name: 'Other\u2026' }) as HTMLInputElement
     fireEvent.change(box, { target: { value: '  purple ' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Send your answer' }))
+    fireEvent.click(armed(screen.getByRole('button', { name: 'Send your answer' })))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.find((x) => x.type === 'card.resolve')).toMatchObject({
       card_id: card.id,
@@ -463,7 +465,7 @@ describe('the agent question card with a free-text option', () => {
   it('a pick sends its index and no text', async () => {
     const card = dialogCard(ask())
     const client = show(card)
-    fireEvent.click(screen.getByRole('button', { name: 'Blue' }))
+    fireEvent.click(armed(screen.getByRole('button', { name: 'Blue' })))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     const f = client.sent.find((x) => x.type === 'card.resolve') as Record<string, unknown>
     expect(f.choice).toBe(1)
@@ -510,7 +512,7 @@ describe('the usage limit card (pane-prompts row 7)', () => {
   ])('a tap on %s sends that choice index and the card hash', async (choice, label) => {
     const card = dialogCard(limit())
     const client = show(card)
-    fireEvent.click(screen.getByRole('button', { name: label }))
+    fireEvent.click(armed(screen.getByRole('button', { name: label })))
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
     expect(client.sent.find((x) => x.type === 'card.resolve')).toMatchObject({
       card_id: card.id,

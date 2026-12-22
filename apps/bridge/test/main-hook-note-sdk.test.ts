@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { BridgeContext } from '../src/context.ts'
 import { noteMainHook } from '../src/permission/main-hook-note.ts'
+import { processStartTime } from '../src/proc-identity.ts'
 import { clearMainLive } from '../src/sdk-thread/main-ask-proof.ts'
 
 const SESSION = '6f1c2a9e-4b3d-4c8e-9a71-2d5e8f0b3c41'
@@ -134,6 +135,23 @@ describe('Main on the SDK: the hook note', () => {
     const w = world({ noWorkers: true })
     note(w, TREE)
     expect(recorded(w.kv)).toBe(false)
+  })
+
+  test('the child of the live supervisor.lock holder (the Mac helper) is accepted while workers.json names the app', () => {
+    const tree = new Map([
+      [HOOK, CLAUDE],
+      [CLAUDE, process.pid], // this process stands for the helper, SUP for the app
+    ])
+    const kept = (start?: string | null) => {
+      const w = world()
+      if (start !== undefined)
+        writeFileSync(join(w.home, 'supervisor.lock'), JSON.stringify({ pid: process.pid, start }))
+      note(w, tree, [SUP, CLAUDE, HOOK, process.pid])
+      return recorded(w.kv)
+    }
+    expect(kept()).toBe(false) // no lock
+    expect(kept('another-start')).toBe(false) // a dead holder's lock
+    expect(kept(processStartTime(process.pid))).toBe(true)
   })
 
   test('a sibling is refused: the hook sits right under CLAUDE (the hop check passes), but the live record names another child', () => {

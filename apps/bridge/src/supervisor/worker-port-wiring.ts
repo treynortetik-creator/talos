@@ -6,7 +6,7 @@ import { machineName } from '../owner-words.ts'
 import { ownerHost } from '../platform.ts'
 import { postSystemRow } from '../system-post.ts'
 import { postOutcome } from '../worker-lifecycle/index.ts'
-import { buildLaunchEnv, processEnv } from './launch-env.ts'
+import { buildLaunchEnv, dropTokenEnv, processEnv } from './launch-env.ts'
 import type { LoginEnvCache } from './login-env.ts'
 import type { MainSupervisor } from './main.ts'
 import { NoPaneHost } from './no-pane-host.ts'
@@ -37,8 +37,6 @@ export type WorkerPortPieces = {
   configReaders: ReturnType<typeof workerConfigReaders>
   fencedFolders: Parameters<typeof supervisorPlan>[0]['fencedFolders']
   loginEnv: LoginEnvCache
-  /** The tray's sign-in added to an environment (oauth-token.ts). */
-  withToken: (env: Record<string, string>) => Record<string, string>
   resolveOnPath: (program: string, env: Record<string, string>) => string | null
   claudeDirOf: Parameters<typeof supervisorPlan>[0]['claudeDirOf']
   sessionSaved: (agentDir: string, sessionId: string, claudeDir: string) => boolean
@@ -108,7 +106,7 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
         refreshIfDue: () => a.loginEnv.refreshIfDue(),
         current: () => {
           const e = a.loginEnv.current()
-          return e ? a.withToken(buildLaunchEnv(e, a.launchCfg()?.env ?? {})) : null
+          return e ? dropTokenEnv(buildLaunchEnv(e, a.launchCfg()?.env ?? {})) : null
         },
       },
       sessionSaved: (cwd, id, env) => a.sessionSaved(cwd, id, a.claudeDirOf(env, userHome)),
@@ -136,7 +134,8 @@ export function workerPortFor(a: WorkerPortPieces): WorkerPort {
       pinnedKey: a.pinnedKey,
     },
     // a worker's notice is a system row signed in this process, never `talos-app post` (an agent can run that)
-    post: (thread, text) => postOutcome(() => postSystemRow({ ...processEnv(), TALOS_APP_HOME: home }, thread, text)),
+    post: (thread, text, quiet) =>
+      postOutcome(() => postSystemRow({ ...processEnv(), TALOS_APP_HOME: home }, thread, text, { quiet })),
     ...(a.sdk ? { sdk: a.sdk } : {}),
     audit: a.audit,
   }

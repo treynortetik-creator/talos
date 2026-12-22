@@ -47,6 +47,7 @@ import chronoslib as C
 
 MAX_PAYLOAD = 4000
 SETTLE_S = 30
+PENDING_CAP = 200                 # most Gmail/GitHub events kept while they wait for the rate budget
 FILE_BACKLOG_CAP = 20              # most file events that run after a job was on hold (newest first), like a webhook queue; the rest are skipped
 MAX_FILES = 5000                   # most files one file trigger remembers; a folder with more is refused, never half-remembered
 QUEUE_CAP = 20
@@ -55,6 +56,8 @@ HOOK_BODY_MAX = 64 * 1024
 DEFAULT_INTERVAL_MIN = {"gmail": 10, "github": 10}
 TYPES = ("file", "gmail", "github", "webhook")
 GITHUB_EVENTS = ("pr", "issue", "release")
+GITHUB_NEWEST = 10                 # one check offers at most this many GitHub items, the newest
+GITHUB_MAX_PAGES = 5               # how far one issue check looks back through a list that is full of pull requests (100 a page)
 ID_RE = C.ID_RE
 REPO_RE = re.compile(r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}\Z")
 GLOB_RE = re.compile(r"^[\w.*?\[\]!\- ,+@#%()]{1,80}$")
@@ -349,13 +352,15 @@ def eval_file(cfg, t, ts, now):
         ts2 = dict(ts)
         ts2["files"] = dict(list(cur.items())[:MAX_FILES])
         return [], ts2, {"baseline": True, "count": count, "settling": settling, "error": stat_error}
+    deferred_paths = list(deferred)         # base is this same dict and grows below
     events, base = [], deferred
+    gone = {p: g for p, g in (ts.get("gone") or {}).items() if p in old and isinstance(g, (int, float))}
     for p, v in cur.items():
         # Older baselines store only the first two fields. Upgrade a match quietly on this scan.
         if old.get(p) not in (v, v[:2]):
-            kind = "new file" if p not in old else "modified file"
+            kind = "new file" if p not in old or p in gone else "modified file"
             ev = _ev("file", "%s|%s|%s" % (p, v[2], v[1]), "%s: %s" % (kind, os.path.basename(p)),
-                     [("event", "file " + ("created" if p not in old else "modified")), ("path", p), ("name", os.path.basename(p)),
+                     [("event", "file " + ("created" if p not in old or p in gone else "modified")), ("path", p), ("name", os.path.basename(p)),
                       ("size_bytes", v[1]), ("modified", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(v[0])))],
                      ("files", p, v))
             events.append(ev)
@@ -364,8 +369,23 @@ def eval_file(cfg, t, ts, now):
         else:
             base[p] = v
     events.sort(key=lambda e: (-e["_mark"][2][2], e["_mark"][1]))       # the newest file first
+    # A file missing from this scan stays remembered, so an unmounted share or a sync client emptying the folder (all or part of it) does not
+    # replay old files as new when they return, however long that takes. Bounded: with the files listed now the total never passes MAX_FILES,
+    # and the files gone longest are forgotten first.
+    ghosts = {}
+    for p in old:
+        if p not in cur and p not in base:
+            ghosts[p] = gone.get(p, now)
+    room = max(0, MAX_FILES - count)        # count, not len(base): the new files in it join the list when they are offered
+    for p in sorted(ghosts, key=lambda q: (-ghosts[q], q))[:room]:
+        base[p] = old[p]
     ts2 = dict(ts)
     ts2["files"] = dict(list(base.items())[:MAX_FILES])
+    ts2["gone"] = {p: ghosts[p] for p in ts2["files"] if p in ghosts}
+    # a new file under a gone name that has to wait (the hourly limit) is still a new file on the next check; apply_mark clears it once offered
+    ts2["gone"].update({e["_mark"][1]: gone[e["_mark"][1]] for e in events if e["_mark"][1] in gone})
+    # so is one whose metadata cannot be read yet
+    ts2["gone"].update({p: gone[p] for p in deferred_paths if p in gone})
     return events, ts2, {"baseline": False, "count": count, "settling": settling, "error": stat_error}
 
 
@@ -431,35 +451,72 @@ def _gh(cfg):
                        "or set gh_bin in config.json)" % (" at %s" % explicit if explicit else ""))
 
 
+def _created(it):
+    return str(it.get("created_at") or "")
+
+
+def _gh_list(cfg, path, since=None):
+    """The rows of a `gh api` list, newest first. With `since` (UTC, as GitHub writes it) it reads on, page by page, until a page reaches back
+    past that time. 60 seconds for all pages together. A page that fails fails the whole check, so the next one starts from the same place."""
+    gh, items, end = _gh(cfg), [], time.monotonic() + 60
+    for page in range(1, GITHUB_MAX_PAGES + 1):
+        rc, out, err = _run([gh, "api", path + ("&page=%d" % page if page > 1 else "")], max(1, end - time.monotonic()))
+        if rc != 0:
+            raise TriggerError("gh api failed: %s" % one_line(err or out, 160))
+        try:
+            got = json.loads(out)
+        except ValueError:
+            raise TriggerError("gh did not return JSON")
+        if not isinstance(got, list):
+            raise TriggerError("unexpected gh reply")
+        items += [it for it in got if isinstance(it, dict)]
+        if since is None or len(got) < 100 or not items or _created(items[-1]) < since:
+            break
+    return items
+
+
 def eval_github(cfg, t, ts, now):
     repo, ev = t["repo"], t["event"]
     path = {"pr": "repos/%s/pulls?state=all&sort=created&direction=desc&per_page=10",
-            "issue": "repos/%s/issues?state=all&sort=created&direction=desc&per_page=10",
-            "release": "repos/%s/releases?per_page=10"}[ev] % repo
-    rc, out, err = _run([_gh(cfg), "api", path], 60)
-    if rc != 0:
-        raise TriggerError("gh api failed: %s" % one_line(err or out, 160))
-    try:
-        items = json.loads(out)
-    except ValueError:
-        raise TriggerError("gh did not return JSON")
-    if not isinstance(items, list):
-        raise TriggerError("unexpected gh reply")
+            "issue": "repos/%s/issues?state=all&sort=created&direction=desc&per_page=100",
+            "release": "repos/%s/releases?per_page=100"}[ev] % repo
+    since, waiting = None, {}
+    if ev == "issue" and ts.get("seen") is not None:
+        # GitHub lists pull requests as issues too, so a new issue can sit behind any number of them: read back to the newest row of the last good
+        # check. That is GitHub's own time, so a wrong clock on this Mac hides nothing. State from an older version has only our own time.
+        # An issue that check offered but the hourly limit held back is not in `seen`: read back to the oldest of those, so it still fires.
+        waiting = {k: at for k, at in (ts.get("offered") or {}).items() if k not in ts["seen"]}
+        since = ts.get("read_to")
+        if since is None:
+            since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(ts.get("last_ok") or ts.get("last_poll") or now)))
+        since = min([since] + list(waiting.values()))
+    items = _gh_list(cfg, path, since)
     rows = []
     for it in items:
-        if not isinstance(it, dict):
-            continue
         if ev == "issue" and "pull_request" in it:
             continue
+        if ev == "release" and (it.get("draft") or not it.get("published_at")):
+            continue            # an account with push access is shown drafts too; a draft keeps its id when it is published
         iid = str(it.get("number") if ev != "release" else it.get("id"))
         if iid in ("None", ""):
             continue
         rows.append((ev + "-" + iid, it))
+    if ev == "release":
+        rows, ts = _published(items, rows, ts, now)
     seen = ts.get("seen")
     ts2 = dict(ts)
+    if ev == "issue":
+        ts2["read_to"] = max([ts.get("read_to") or since or ""] + [_created(it) for it in items])
+        ts2.setdefault("history", ts2["read_to"] if since is None else since)
     if seen is None:
         ts2["seen"] = {k: now for k, _ in rows}
         return [], ts2, {"baseline": True, "count": len(rows)}
+    if ev == "issue":
+        # Further down than the first 10 rows, an unseen issue from before the first check is history: only this longer read brought it into view.
+        # dict(): a row that moved to the next page while we read is there twice.
+        first = [id(it) for it in items[:GITHUB_NEWEST]]
+        rows = dict((k, it) for k, it in rows if k in seen or k in waiting or id(it) in first or _created(it) >= ts2["history"])
+        rows = [(k, it) for n, (k, it) in enumerate(rows.items()) if n < GITHUB_NEWEST or k in waiting]
     keep = dict(seen)
     events = []
     for k, it in sorted(rows, key=lambda r: str(r[1].get("created_at") or r[1].get("published_at") or "")):
@@ -472,10 +529,29 @@ def eval_github(cfg, t, ts, now):
                  ("author", user), ("state", it.get("state")), ("url", it.get("html_url")),
                  ("created", it.get("created_at") or it.get("published_at")),
                  ("text", "\n" + str(it.get("body") or "")[:1500])]
-        events.append(_ev("github", "%s#%s" % (repo, k), "%s %s: %s" % (repo, ev, title), lines, ("seen", k, now)))
+        eid = "%s#%s" % (repo, k if ev != "release" else k + "-published")      # not the id an older version gave the run for the draft
+        events.append(_ev("github", eid, "%s %s: %s" % (repo, ev, title), lines, ("seen", k, now)))
+    if ev == "issue":
+        ts2["offered"] = {k: _created(it) for k, it in rows if k not in keep}
     newest = sorted(keep.items(), key=lambda kv: kv[1], reverse=True)[:200]
     ts2["seen"] = dict(newest)
     return events, ts2, {"baseline": False, "count": len(rows)}
+
+
+def _published(items, rows, ts, now):
+    """-> (the published releases to look at, the trigger's state). All of them for a first check, else the newest 10 by publish time: GitHub
+    lists a release by the age of its draft or commit. State an older Chronos left is made right once: it also counted drafts as seen, and it
+    read only the first 10 rows. What was published by its last check stays seen, and so do the rows below the ones it read, which are history.
+    Whatever is published later than that was a draft then, and still has to fire."""
+    rows = sorted(rows, key=lambda r: str(r[1]["published_at"]), reverse=True)
+    seen = ts.get("seen")
+    if seen is not None and not ts.get("published_only"):
+        last_ok = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(float(ts.get("last_ok") or ts.get("last_poll") or now)))
+        listed = ["release-%s" % it.get("id") if isinstance(it, dict) else "" for it in items]
+        lowest_read = max((i for i, k in enumerate(listed[:10]) if k in seen), default=9)
+        known = set(seen) | set(listed[lowest_read + 1:])
+        seen = {k: seen.get(k, now) for k, it in rows if k in known and str(it["published_at"]) <= last_ok}
+    return rows if seen is None else rows[:10], dict(ts, published_only=True, seen=seen)
 
 
 def eval_webhook(cfg, t, ts, now, jid=None):
@@ -569,6 +645,8 @@ def apply_mark(ts, mark, commit=True):
     kind = mark[0]
     if kind == "files":
         ts.setdefault("files", {})[mark[1]] = mark[2]
+        if isinstance(ts.get("gone"), dict):
+            ts["gone"].pop(mark[1], None)
     elif kind == "seen":
         ts.setdefault("seen", {})[mark[1]] = mark[2]
     elif kind == "queue_file" and commit:
@@ -699,11 +777,14 @@ def tick(cfg, dry=False):
                         events, total = cap_file_backlog(events, ts2)
                         if total:
                             notices.append("%d files arrived while this job was on hold; the newest %d will run. The rest were skipped." % (total, FILE_BACKLOG_CAP))
-                    if t["type"] == "file":
-                        # events offered but not claimed yet are offered again on the next pass, even from a fresh process
+                    if t["type"] in ("file", "gmail", "github"):
+                        # events offered but not claimed yet are offered again on the next pass, even from a fresh process.
+                        # Gmail and GitHub only keep here the events that waited for the rate budget (they may fall out of the newest-10 window).
                         pend = {h: p for h, p in (ts.get("pending") or {}).items() if isinstance(p, dict)} if isinstance(ts.get("pending"), dict) else {}
                         fresh = {ev["hash"] for ev in events}
-                        events = events + [dict(p, _mark=("none",)) for h, p in pend.items() if h not in fresh]
+                        waiting = [dict(p, _mark=tuple(p.get("mark") or ("none",))) for h, p in pend.items() if h not in fresh]
+                        # Gmail and GitHub: the ones that waited longest go first, so the oldest never starves under constant load
+                        events = waiting + events if t["type"] in ("gmail", "github") else events + waiting
                         ts2["pending"] = pend
                     ts2.update(last_poll=now, last_error=info.get("error"))
                     if ts2["last_error"]:
@@ -716,10 +797,22 @@ def tick(cfg, dry=False):
                         _log("TRIGGERS %s %s: baseline recorded (%d existing items, nothing fires)" % (jid, t["type"], info.get("count", 0)))
                     st["triggers"][key] = ts2
                     dirty = True
-                    for ev in events:
+                    for i, ev in enumerate(events):
                         repeat = ev["hash"] in emitted          # offered already this hour and not claimed yet: offered again, counted once
                         if not repeat and len(fires) >= cap:
                             _log("TRIGGERS %s RATE-LIMITED (%d fires in the last hour); %s waits" % (jid, len(fires), ev["summary"]))
+                            if t["type"] in ("gmail", "github") and not dry:
+                                # not marked seen and no longer in the newest-10 window later: remember them until the budget returns
+                                for w in events[i:]:
+                                    ts2["pending"].setdefault(w["hash"], dict({k: v for k, v in w.items() if k != "_mark"}, mark=list(w["_mark"])))
+                                over = len(ts2["pending"]) - PENDING_CAP
+                                if over > 0:
+                                    for _ in range(over):
+                                        ts2["pending"].popitem()   # the newest go: the oldest have waited longest
+                                    _log("TRIGGERS %s %s: %d waiting events dropped (more than %d waiting for the rate budget)" % (jid, t["type"], over, PENDING_CAP))
+                                    if now - float(ts2.get("drop_notice_at") or 0) >= 3600:
+                                        ts2["drop_notice_at"] = now
+                                        notices.append("%d %s events were dropped: more than %d were waiting for this job's hourly run limit." % (over, t["type"], PENDING_CAP))
                             break
                         if dry:
                             print("DRYRUN would fire %s on %s event %s: %s" % (jid, ev["type"], ev["hash"], ev["summary"]))
@@ -734,7 +827,7 @@ def tick(cfg, dry=False):
                         if t["type"] == "file":
                             ts2["pending"][ev["hash"]] = {k: v for k, v in ev.items() if k != "_mark"}
                             while len(ts2["pending"]) > FILE_BACKLOG_CAP:
-                                del ts2["pending"][next(iter(ts2["pending"]))]
+                                ts2["pending"].popitem()   # the newest go: the oldest have waited longest
                         apply_mark(ts2, ev["_mark"], commit=False)     # a webhook's queue file goes only once the event is claimed (consume_webhook)
                         if not repeat:
                             fires.append(now)

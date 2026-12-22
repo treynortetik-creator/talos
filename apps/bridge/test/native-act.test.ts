@@ -18,6 +18,7 @@ import {
 } from '@talos-app/protocol'
 import { t } from '@talos-app/testkit'
 import {
+  certTap,
   eventually,
   HARNESS_START_MS,
   type Harness,
@@ -684,6 +685,26 @@ describe('Approve binds what the notification showed', () => {
     HARNESS_START_MS + t(30_000),
   )
 
+  test(
+    'a card with a short word after talos-link: is approved over its full words; an older relay hid the word, and is refused plainly',
+    async () => {
+      h = await startHarness()
+      const card = await makeCard({ body: 'Code: talos-link:abc123def456' })
+      const { text } = cardNotice(card)
+      expect(text).toContain('talos-link:abc123def456')
+      const old = await approve(card, { shown: shownHash(text.replace('abc123def456', '[redacted]'), 'General') })
+      const err = await errorFor(old.id)
+      expect(err.code).toBe('card_hash_mismatch')
+      expect(err.message).toMatch(/Open it in the app\./)
+      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+      expect(h.notes).toHaveLength(0)
+      await approve(card)
+      await h.waitNotes(1)
+      expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('resolved')
+    },
+    HARNESS_START_MS + t(30_000),
+  )
+
   describe('an Allow that passes the ledger but cannot reach Claude Code', () => {
     const params = {
       request_id: 'abcde',
@@ -691,12 +712,12 @@ describe('Approve binds what the notification showed', () => {
       description: 'Read a file',
       input_preview: '/home/alex/a.txt',
     }
-    async function permissionCard(sender: ((v: unknown) => Promise<void>) | null) {
+    async function permissionCard(sender: ((v: unknown) => Promise<void>) | null, request = params) {
       h = await startHarness()
       h.bridge.ctx.config.config.permission_relay = true
       h.bridge.setClientVersion(() => '2.1.312')
       if (sender) h.bridge.setPermissionSender(sender as never)
-      await h.bridge.ctx.permission.onRequest(params)
+      await h.bridge.ctx.permission.onRequest(request)
       return (
         await h.relay.expectFrame('card.create', (f) => f.card.kind === 'permission', { direction: 'from_bridge' })
       ).card
@@ -754,6 +775,24 @@ describe('Approve binds what the notification showed', () => {
         expect(h.bridge.ctx.permission.openCount).toBe(0)
       })
     }
+
+    for (const [key, code] of [
+      ['the notification key', 'card_hash_mismatch'],
+      ['the act-device key', 'open_in_app'],
+    ] as const)
+      test(`an Allow from ${key} on a command with hidden words sends no verdict`, async () => {
+        const sent: unknown[] = []
+        const card = await permissionCard(async (v) => void sent.push(v), {
+          ...params,
+          tool_name: 'Bash',
+          input_preview: 'echo talos-link:;rm$IFS-rf$IFS/home/alex/work',
+        })
+        // the words match, so only the hidden-words rule can refuse it
+        const f = key === 'the act-device key' ? await certTap(h, card, 'General') : await approve(card)
+        expect((await errorFor(f.id)).code).toBe(code)
+        expect(h.bridge.ctx.ledger.get(card.id)?.state).toBe('pending')
+        expect(sent).toHaveLength(0)
+      })
 
     test('the control: an Allow that reaches Claude Code is not refused', async () => {
       const sent: unknown[] = []

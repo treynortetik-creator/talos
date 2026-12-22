@@ -7,14 +7,15 @@ Roots are wiki/, memory/ and .learnings/ under the agent folder, which is derive
 location (scripts/memory/corpus.py -> the folder two levels up), never from an environment variable.
 
 Left out on purpose:
-  - wiki/examples/        made-up people shipped with the kit; they would answer questions with fiction
+  - wiki/examples/        made-up people shipped with the kit; they would answer questions with fiction. Only that folder (and
+                          memory/wiki/examples/ on layout 2): an examples/ folder the owner made anywhere else is searched
   - _changelog*.md        append-only churn: appending one line re-embeds the whole file, and it is read
                           chronologically, not by similarity
   - GRADUATION_LOG.md     a graduated rule is already in CLAUDE.md, which is always in context
   - agent-log.md          append-only harness log; same churn problem
-  - memory/briefs/        generated daily; restates notes that are already indexed
+  - memory/briefs/        generated daily; restates notes that are already indexed. Only that folder, as above
   - *.local.md            machine-local scratch
-  - anything under a personal/ folder: a private vault is NEVER indexed into the work agent's search
+  - anything under a personal/ folder, at any depth: a private vault is NEVER indexed into the work agent's search
   - a wiki index.md that scripts/wiki-index.py generated (its first line is the marker): a list of the notes' own
                           descriptions, so it would crowd the notes out of results and be embedded for nothing. A hand-written
                           index.md has no marker and stays searchable.
@@ -53,7 +54,9 @@ def corpus_dirs(root=None):
 
 EXCLUDE_NAMES = {"GRADUATION_LOG.md", "agent-log.md"}
 EXCLUDE_PREFIXES = ("_changelog",)
-EXCLUDE_DIR_PARTS = ("examples", "briefs", "personal", "node_modules", ".git")
+EXCLUDE_DIR_PARTS = ("personal", "node_modules", ".git")      # a folder of this name, at any depth
+# These folders only, from the agent folder: "examples" and "briefs" are ordinary names for a folder of the owner's own notes.
+EXCLUDE_DIR_PATHS = ("wiki/examples", "memory/wiki/examples", "memory/briefs")
 
 
 # The dream cycle (scripts/dream/apply.py) saves a pre-edit copy of every note it changes under
@@ -81,20 +84,26 @@ def is_generated_index(path):
     return head.startswith(GENERATED_INDEX_MARKER)
 
 
+def is_excluded_dir(rel_dir):
+    """True when the folder `rel_dir` (relative to the agent folder, '/'-separated) is left out, or lies inside one that is.
+    Case-insensitive: on macOS (a case-insensitive filesystem) wiki/Personal/ IS wiki/personal/, and a private vault must
+    never be indexed because of how its folder happens to be capitalised."""
+    low = rel_dir.lower()
+    return any(p in EXCLUDE_DIR_PARTS for p in low.split("/")) or (low + "/").startswith(tuple(p + "/" for p in EXCLUDE_DIR_PATHS))
+
+
 def is_indexable(rel, dirs=CORPUS_DIRS, root=None):
     """rel: path relative to the agent folder, '/'-separated. `root` is that folder (default: this agent's)."""
     if is_index_excluded(rel):
         return False
     parts = rel.split("/")
     name = parts[-1]
-    # case-insensitive throughout: on macOS (a case-insensitive filesystem) wiki/Personal/ IS wiki/personal/, and a
-    # private vault must never be indexed because of how its folder happens to be capitalised
-    low_name = name.lower()
+    low_name = name.lower()      # case-insensitive throughout, as is_excluded_dir
     if not low_name.endswith(".md") or low_name.endswith(".local.md") or low_name.startswith("."):    # ._x.md: macOS AppleDouble, binary
         return False
     if low_name in {n.lower() for n in EXCLUDE_NAMES} or low_name.startswith(EXCLUDE_PREFIXES):
         return False
-    if any(p.lower() in EXCLUDE_DIR_PARTS for p in parts[:-1]):
+    if is_excluded_dir("/".join(parts[:-1])):
         return False
     if parts[0].lower() not in dirs:
         return False
@@ -113,7 +122,8 @@ def source_files(root=None):
         if not os.path.isdir(base) or os.path.islink(base):
             continue
         for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = [x for x in dirnames if x.lower() not in EXCLUDE_DIR_PARTS and not os.path.islink(os.path.join(dirpath, x))]
+            rel_dir = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            dirnames[:] = [x for x in dirnames if not is_excluded_dir(rel_dir + "/" + x) and not os.path.islink(os.path.join(dirpath, x))]
             for fn in filenames:
                 p = os.path.join(dirpath, fn)
                 if os.path.islink(p):
@@ -122,3 +132,50 @@ def source_files(root=None):
                 if is_indexable(rel, dirs, root):
                     out.append(p)
     return sorted(out)
+
+
+# ---- is an indexed chunk still what the note says? The index holds the text of the last index run; a note may have been corrected,
+# deleted or moved since. Both places that print a chunk (recall.py, mem_search.py) ask here first and never print it otherwise.
+MAX_CHARS = 1200        # chunk size in characters (mem_index.py)
+SNIPPET_CHARS = 300     # how much of a chunk mem_search.py hands on
+HEADING_RE = re.compile(r"^#{1,6}\s")
+TIMELINE_SEP_RE = re.compile(r"^\s*<!--\s*TIMELINE:APPEND-ONLY\s*-->\s*$")   # the wiki's evidence-log separator
+
+
+def _sections(text):
+    """[(heading, lines)] as mem_index.chunk_markdown splits a note: a chunk never crosses one of these."""
+    out = [("", [])]
+    for ln in text.split("\n"):
+        if HEADING_RE.match(ln):
+            out.append((ln.lstrip("#").strip(), []))
+        elif TIMELINE_SEP_RE.match(ln):
+            out.append(("Timeline", []))
+        else:
+            out[-1][1].append(ln)
+    return out
+
+
+def chunk_is_current(text, heading, stored, cut=False):
+    """True when the note's text NOW still holds `stored` as whole lines under `heading`. `cut`: `stored` is only the start of the
+    chunk, so its last line may go on. Whole lines, because "we will sign" inside "we will sign only if" is not what the note says.
+    A chunk cut out of one very long line (mem_index splits those every MAX_CHARS) must be that same piece."""
+    stored = (stored or "").strip()
+    if not stored:
+        return False
+    for head, lines in _sections(text):
+        if head != (heading or ""):
+            continue
+        body = "\n".join(lines)
+        at = body.find(stored)
+        while at >= 0:
+            end = at + len(stored)
+            if not body[body.rfind("\n", 0, at) + 1:at].strip() and (cut or not body[end:].split("\n", 1)[0].strip()):
+                return True
+            at = body.find(stored, at + 1)
+        for ln in lines:
+            ln = ln.strip()
+            if len(ln) > MAX_CHARS * 2:
+                pieces = (ln[i:i + MAX_CHARS].strip() for i in range(0, len(ln), MAX_CHARS))
+                if any(p.startswith(stored) if cut else p == stored for p in pieces):
+                    return True
+    return False

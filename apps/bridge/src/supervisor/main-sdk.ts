@@ -620,7 +620,8 @@ export class MainSdkHost {
         }
         if (msg.type === 'system' && msg.subtype === 'init') {
           noteInit(this.env?.TALOS_APP_HOME ?? this.home, 'main', msg)
-          this.startedModel = String((msg as { model?: unknown }).model ?? '') || undefined
+          const { model } = msg as { model?: unknown }
+          this.startedModel = typeof model === 'string' && model ? model : undefined
           void this.mcpList.publish(child)
         }
         this.mcp.onMessage(child, msg)
@@ -634,7 +635,14 @@ export class MainSdkHost {
         if (msg.type === 'assistant' && rootOutput) this.assistantUuid = msg.uuid
         if (tellAuthExpired(this.d, msg)) this.authTold = true
         this.trace?.append('main', msg)
-        const apiChanged = this.watch.api(msg, this.d.wallMs())
+        // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
+        const background =
+          msg.type === 'result' &&
+          this.busy &&
+          this.foreground &&
+          (msg as { origin?: { kind?: string } }).origin?.kind === 'task-notification' &&
+          !(this.sentUuid !== undefined && echoedUuids(msg).includes(this.sentUuid))
+        const apiChanged = this.watch.api(msg, this.d.wallMs(), background)
         this.reach.noteOutput(this.watch, this.d.audit)
         if (apiChanged) this.publish()
         if (msg.parent_tool_use_id == null && this.watch.event(msg, this.d.now(), this.d.wallMs())) this.stuck(false)
@@ -644,12 +652,6 @@ export class MainSdkHost {
         }
         if (msg.type === 'result') {
           turnUsage('main', msg, null) // the result carries its duration
-          // a background notification's result is not the end of the foreground turn: its cards, busy mark and turn file stay
-          const background =
-            this.busy &&
-            this.foreground &&
-            (msg as { origin?: { kind?: string } }).origin?.kind === 'task-notification' &&
-            !(this.sentUuid !== undefined && echoedUuids(msg).includes(this.sentUuid))
           if (!background) this.asked.withdrawAll() // a card of the turn that ended is not the owner's to answer any more
           if (!background) this.agents?.turnEnded() // and a foreground subagent cannot outlive it
           const line = mainResultLine(
@@ -657,7 +659,7 @@ export class MainSdkHost {
             resultLimit(msg, this.limitHit, this.lastLimit, this.d.wallMs(), this.env?.TALOS_APP_HOME ?? this.home),
             !background && this.authTold, // a background result neither uses nor clears the foreground turn's mark
           )
-          this.limitHit = undefined
+          if (!background) this.limitHit = undefined // the foreground turn's own result may still need it
           if (!background) this.authTold = false
           if (line)
             tellStopLine(
@@ -876,6 +878,7 @@ export class MainSdkHost {
       current: () => this.child === q && this.commandsSeq === seq,
       wallMs: () => this.d.wallMs(),
       keep: (inv) => this.putInventory(inv),
+      shared: () => this.inventory !== undefined,
       audit: (event) => this.d.audit(event),
     })
   }
@@ -925,6 +928,7 @@ export class MainSdkHost {
     const q = this.child
     this.permissionLife.abort()
     this.child = null
+    this.inventory = undefined // the next child says its own: a plugin may be gone by then (#2030)
     this.mcp.end()
     this.asked.withdrawAll()
     this.asked.clear()

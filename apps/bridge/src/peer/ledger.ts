@@ -156,6 +156,7 @@ export class PeerLedger {
       db.exec(`CREATE INDEX fleet_waiting ON fleet_jobs(at) WHERE ${UNHANDED}`)
     }).immediate()
     db.exec(`CREATE INDEX IF NOT EXISTS fleet_redelivered ON fleet_jobs(handed_at) WHERE ${REDELIVERED}`)
+    addColumnIfMissing(db, 'peer_messages', 'row_posted', 'INTEGER NOT NULL DEFAULT 0')
     addColumnIfMissing(db, 'peer_outbox', 'address_approved_at', 'INTEGER')
     addColumnIfMissing(db, 'peer_outbox', 'url', 'TEXT')
     addColumnIfMissing(db, 'peer_outbox', 'job', 'TEXT')
@@ -346,6 +347,17 @@ export class PeerLedger {
       )
       .run(r.id, r.peer, r.dir, r.label, r.chain, r.in_reply_to, r.at)
     return res.changes > 0
+  }
+
+  /** Whether the owner's "From <peer>" row for this message was really posted (kept on disk: a restart does not post it again). */
+  rowPosted(id: string): boolean {
+    return (
+      this.db.query<{ r: number }, [string]>('SELECT row_posted AS r FROM peer_messages WHERE id = ?').get(id)?.r === 1
+    )
+  }
+
+  markRowPosted(id: string): void {
+    this.db.query('UPDATE peer_messages SET row_posted = 1 WHERE id = ?').run(id)
   }
 
   markEmitted(id: string): void {

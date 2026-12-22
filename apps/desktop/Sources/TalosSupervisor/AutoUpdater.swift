@@ -169,6 +169,7 @@ public final class AutoUpdater: @unchecked Sendable {
     public var wall: @Sendable () -> Double = { Date().timeIntervalSince1970 }
     /// The kernel's start time of a process (nil: gone): the swap is known by its pid AND this.
     public var processStart: @Sendable (Int32) -> Double? = { ProcessInspect.basic($0)?.startTime }
+    public var processAwakeStart: @Sendable (Int32) -> Double? = { AutoUpdater.awakeStart($0) }  // on `awake`'s clock
     /// Stops the swap's process group (its own session) once it is over its time.
     public var stopGroup: @Sendable (Int32) -> Void = { _ = killpg($0, SIGTERM) }
     public init(
@@ -877,7 +878,7 @@ public final class AutoUpdater: @unchecked Sendable {
     p.helper_pid = pid
     p.bridge_on_target = !hooks.bridgeNotOn(m.gitSha); p.helper_on_target = hooks.helperRunsCommit(m.gitSha)  // #1871: seen now, before the swap
     p.helper_started = hooks.processStart(pid); p.main_runtime = hooks.mainOnSdk() ? "sdk" : "cli"  // what Main ran as at the swap
-    // the 30-minute cap is the swap's own: it counts from here, not from the prepare before it
+    // the swap's own start, not the prepare's: only what started after this counts as restarted by it
     p.started_at = ISOTime.string(hooks.wall())
     _ = writePending(p)
     stopAskedAt = nil
@@ -918,23 +919,7 @@ public final class AutoUpdater: @unchecked Sendable {
     }
     if p.repair == true { return retryRepair ? repairAgain(p) : holdForRepair(p) }  // AutoUpdaterRepair.swift
     let result = readResult(resultPath)
-    let wall = hooks.wall()
-    var alive = AutoUpdate.helperAlive(p, now: wall, processStart: hooks.processStart)
-    // over its time with the swap still there: its group is asked to stop (its trap puts the checkout back), then it gets two minutes
-    // never when this app IS the new version and has reported healthy: the swap is about to say ok, and stopping it then would roll back
-    let reportedHealthy = options.appVersion.map { ReleaseManifest.compare($0, p.version) == 0 } == true
-      && FileManager.default.fileExists(atPath: healthPath(p.version))
-    if !alive, !reportedHealthy, result == nil, p.helper_pid > 1, let want = p.helper_started, let got = hooks.processStart(p.helper_pid),
-      abs(got - want) < 0.001
-    {
-      let now = hooks.awake()
-      if stopAskedAt == nil {
-        stopAskedAt = now
-        hooks.stopGroup(p.helper_pid)
-        audit("apply_over_time", ["version": p.version, "pid": "\(p.helper_pid)"])
-      }
-      alive = now - (stopAskedAt ?? now) < 120
-    }
+    let alive = swapAlive(p, result: result)  // AutoUpdaterClock.swift
     let healthy = FileManager.default.fileExists(atPath: healthPath(p.version))
     var failedVersion: String?
     var back = true  // the app and the code are together again (checked, not assumed)

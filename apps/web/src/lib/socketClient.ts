@@ -122,7 +122,7 @@ export function createSocketClient(opts: SocketClientOptions): SocketClient {
         // A change still queued for the relay is the owner's latest word: the relay's row (older) must not replace it.
         const items = res.items.map((i): InboxItemT => {
           const patch = c.inboxQueue.get(i.id)
-          if (!patch) return i
+          if (!patch || (patch.ifState && i.state !== patch.ifState)) return i
           const { snooze_until: _was, ...rest } = i
           return {
             ...rest,

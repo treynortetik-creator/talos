@@ -1,8 +1,12 @@
 // Search UI logic that needs no React (docs/V2-FEATURES.md V3.3).
 import {
   foldForSearch,
+  hasWord,
+  literalRuns,
   type MessageT,
   parseQueryTerms,
+  type QueryTerm,
+  runPattern,
   type SearchFiltersT,
   type SearchHitT,
 } from '@talos-app/protocol'
@@ -64,6 +68,15 @@ export function filtersFor(
 const squash = (s: string): string => s.replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ')
 const isWordChar = (c: string): boolean => /[\p{L}\p{N}\p{M}]/u.test(c)
 
+/** A word is looked for in the folded text. A term with no letter or digit is its emoji, looked for in the text as written. */
+type Wanted = { word: string; emoji: string[] }
+const wantedOf = (t: QueryTerm): Wanted =>
+  hasWord(t.text)
+    ? { word: squash(foldForSearch(t.text)).trim(), emoji: [] }
+    : { word: '', emoji: literalRuns(t) ?? [] }
+const has = (w: Wanted, folded: string, raw: string): boolean =>
+  w.word ? folded.includes(w.word) : w.emoji.every((e) => raw.includes(e))
+
 /**
  * The offline fallback (V3.2): a folded substring search over messages cached on this device. Every word must appear;
  * the newest match first. Marks are computed on the folded text, which has the same length for the Latin text this
@@ -76,9 +89,11 @@ export function searchCached(
   sort: 'relevance' | 'newest',
   limit = 50,
 ): SearchHitT[] {
-  const parsed = parseQueryTerms(q).map((t) => ({ text: squash(foldForSearch(t.text)).trim(), neg: t.neg }))
-  const terms = parsed.filter((t) => !t.neg && t.text).map((t) => t.text)
-  const excluded = parsed.filter((t) => t.neg && t.text).map((t) => t.text)
+  const parsed = parseQueryTerms(q)
+    .map((t) => ({ ...wantedOf(t), neg: t.neg }))
+    .filter((t) => t.word || t.emoji.length)
+  const terms = parsed.filter((t) => !t.neg)
+  const excluded = parsed.filter((t) => t.neg)
   if (terms.length === 0) return [] // nothing positive to find (the bridge answers an all-negative query the same way)
   const after = filters.after ? Date.parse(filters.after) : null
   const rows: Array<{ m: MessageT; text: string; where: 'text' | 'transcript' | 'attachment_name' | 'card' }> = []
@@ -117,11 +132,13 @@ export function searchCached(
       const folded = candidates.map(([text]) => squash(foldForSearch(text)))
       // an excluded word anywhere in the message removes it, as the bridge's NOT does across every column. Whole words only,
       // as the Mac's NOT matches tokens: squashed, "-c++" is the word "c", which must not drop "cat" or "-.net" "network" (#1837)
-      if (excluded.some((t) => folded.some((f) => ` ${f} `.includes(` ${t} `)))) continue
-      let hit = candidates.findIndex(([text], i) => text && terms.every((t) => folded[i]?.includes(t)))
+      const isIn = (t: Wanted, i: number) => has(t, folded[i] ?? '', candidates[i]?.[0] ?? '')
+      if (excluded.some((t) => folded.some((f, i) => (t.word ? ` ${f} `.includes(` ${t.word} `) : isIn(t, i)))))
+        continue
+      let hit = candidates.findIndex(([text], i) => text && terms.every((t) => isIn(t, i)))
       // words may be split across fields (a caption and a filename): all must match collectively, then show a field with one
-      if (hit < 0 && terms.every((t) => folded.some((f) => f.includes(t))))
-        hit = folded.findIndex((f) => terms.some((t) => f.includes(t)))
+      if (hit < 0 && terms.every((t) => folded.some((_, i) => isIn(t, i))))
+        hit = folded.findIndex((_, i) => terms.some((t) => isIn(t, i)))
       const picked = candidates[hit]
       if (picked) rows.push({ m, text: picked[0], where: picked[1] })
     }
@@ -150,22 +167,21 @@ export function searchCached(
       i += ch.length
     }
     origAt.push(text.length)
-    const first = Math.max(0, Math.min(...terms.map((t) => folded.indexOf(t)).filter((i) => i >= 0)))
-    const start = Math.max(0, (origAt[first] ?? 0) - 60)
+    // every match, as [start, end) in the original text
+    const found: Array<[number, number]> = []
+    for (const { word, emoji } of terms) {
+      if (word)
+        for (let at = folded.indexOf(word); at >= 0; at = folded.indexOf(word, at + word.length))
+          found.push([origAt[at] ?? 0, origAt[at + word.length] ?? text.length])
+      for (const e of emoji) for (const x of text.matchAll(runPattern(e))) found.push([x.index, x.index + x[0].length])
+    }
+    const start = Math.max(0, (found.length ? Math.min(...found.map(([s0]) => s0)) : 0) - 60)
     const snippet = `${start > 0 ? '…' : ''}${text.slice(start, start + 240).replace(/\s/g, ' ')}`
     const lead = start > 0 ? 1 : 0
-    const marks: Array<[number, number]> = []
-    for (const t of terms) {
-      for (
-        let at = folded.indexOf(t);
-        at >= 0 && (origAt[at] ?? 0) < start + 240 && marks.length < 20;
-        at = folded.indexOf(t, at + t.length)
-      ) {
-        const s0 = origAt[at] ?? 0
-        const e0 = origAt[at + t.length] ?? text.length
-        if (s0 >= start && e0 <= start + 240) marks.push([s0 - start + lead, e0 - start + lead])
-      }
-    }
+    const marks = found
+      .filter(([s0, e0]) => s0 >= start && e0 <= start + 240)
+      .slice(0, 20)
+      .map(([s0, e0]): [number, number] => [s0 - start + lead, e0 - start + lead])
     return {
       message_id: m.id,
       thread_id: m.thread_id,

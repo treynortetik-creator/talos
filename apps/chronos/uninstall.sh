@@ -1,10 +1,10 @@
 #!/bin/bash
-# Chronos uninstaller. Unloads and removes the two launchd agents on a Mac, or stops and removes the systemd user timer on Linux.
+# Chronos uninstaller. Unloads and removes the two launchd agents.
 # Leaves your data alone unless --purge.
 #   ./uninstall.sh [--purge] [--yes]
 #   --purge  also delete ~/.chronos (state, logs, history, UI token), ~/.config/chronos (config, jobs)
 #            and the copied runtime in ~/.local/share/chronos. Asks first unless --yes.
-# Only touches the labels io.github.chronos.tick and io.github.chronos.ui, and the units chronos-tick.timer and .service.
+# Only touches the labels io.github.chronos.tick and io.github.chronos.ui.
 set -u
 PURGE=0; YES=0
 for a in "$@"; do
@@ -12,18 +12,6 @@ for a in "$@"; do
 done
 AGENTS="${CHRONOS_LAUNCHAGENTS_DIR:-$HOME/Library/LaunchAgents}"
 UIDN="$(id -u)"
-# Linux has no launchd: nothing was loaded there, and no plist was written (install.sh's Linux branch). Its systemd user timer goes.
-if [ "$(uname -s)" != Darwin ]; then
-  CHRONOS_NO_LAUNCHCTL=1
-  UNITS="${CHRONOS_SYSTEMD_DIR:-$HOME/.config/systemd/user}"
-  SYSTEMCTL=systemctl
-  [ "${CHRONOS_TEST_MODE:-}" = 1 ] && SYSTEMCTL="${CHRONOS_SYSTEMCTL:-systemctl}"
-  if [ -f "$UNITS/chronos-tick.timer" ] || [ -f "$UNITS/chronos-tick.service" ]; then
-    "$SYSTEMCTL" --user disable --now chronos-tick.timer >/dev/null 2>&1 && echo "stopped chronos-tick.timer"
-    rm -f "$UNITS/chronos-tick.timer" "$UNITS/chronos-tick.service" && echo "removed the chronos-tick units from $UNITS"
-    "$SYSTEMCTL" --user daemon-reload >/dev/null 2>&1 || true
-  fi
-fi
 # a pretend HOME's plists are not this user's: the system launchctl is never asked to unload them (launchd-guard.sh)
 SRC="$(cd "$(dirname "$0")" && pwd)"
 if [ -z "${CHRONOS_NO_LAUNCHCTL:-}" ] && [ -f "$SRC/launchd-guard.sh" ]; then

@@ -475,34 +475,157 @@ html.kb-lift .app-root {
 html.kb-lift .composer-root {
   transition: padding-bottom 0.38s cubic-bezier(0.33, 1, 0.68, 1);
 }
+/* The card is one grid on every screen. DOM order is text, + , Send (the tab order everywhere, as it always was); `order` places them:
+   wide screens draw the text on its own row above with + and Send below it, a phone draws + , text, Send on one line.
+   Chips, quotes and notes span the card. */
+.composer-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+}
+.composer-card > :not(.composer-box, .composer-attach, .composer-send) {
+  grid-column: 1 / -1;
+}
+.composer-box {
+  order: 1;
+  grid-column: 1 / -1;
+}
+/* Grid margins do not collapse as block margins did: with a row above (each has its own bottom margin), the box adds none. */
+.composer-card:has(> :not(.composer-box, .composer-attach, .composer-send, input)) .composer-box {
+  margin-top: 0;
+}
+.composer-attach {
+  order: 2;
+  grid-column: 1;
+}
+.composer-send {
+  order: 3;
+  grid-column: 3;
+}
 /* Four lines at most above the keyboard: the latest messages keep some room on a small phone. */
 html[data-kb] .composer-box {
   max-height: min(6.5rem, 25dvh);
 }
-/* Above a landscape keyboard, the composer controls share one row. Notices and chips still span the card. */
+/* A phone (Composer sets data-inline from PHONE_QUERY) and any landscape screen above a keyboard: + , text and Send share one
+   line. The line is the button size (--cbtn); the text box is that tall with one line, and grows to six (useComposerTextBox),
+   with + and Send at its bottom edge. Notices, chips and quotes still span the card. */
+.composer-root[data-inline] .composer-card,
+html[data-kb-compact] .composer-card {
+  --cbtn: min(2.75rem, 52px);
+  align-items: end;
+  padding-block: 3px;
+  /* a pill at one line, and the same corner at six: the shape does not change as it grows */
+  border-radius: calc(var(--cbtn) / 2 + 4px);
+}
+.composer-root[data-inline] .composer-attach,
+.composer-root[data-inline] .composer-send,
+html[data-kb-compact] .composer-attach,
+html[data-kb-compact] .composer-send {
+  width: var(--cbtn);
+  height: var(--cbtn);
+}
+.composer-root[data-inline] .composer-attach,
+html[data-kb-compact] .composer-attach {
+  order: 1;
+  grid-column: 1;
+}
+.composer-root[data-inline] .composer-box,
+html[data-kb-compact] .composer-box {
+  order: 2;
+  grid-column: 2;
+  min-height: var(--cbtn);
+  margin-block: 0;
+  /* one line is exactly --cbtn tall: the padding centres it on the buttons */
+  --cpad: max(4px, calc((var(--cbtn) - 1lh) / 2));
+  padding-block: var(--cpad);
+  /* the width of the text must not change when a scrollbar appears */
+  scrollbar-gutter: stable;
+  /* Scrolled text fades out inside the box's own padding instead of being sliced at the border. The padding holds no text of an
+     unscrolled box, so nothing visible changes until it scrolls. */
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    #000 var(--cpad),
+    #000 calc(100% - var(--cpad)),
+    transparent
+  );
+  mask-image: linear-gradient(to bottom, transparent, #000 var(--cpad), #000 calc(100% - var(--cpad)), transparent);
+}
+.composer-root[data-inline] .composer-box::placeholder,
+html[data-kb-compact] .composer-box::placeholder {
+  /* a long placeholder is cut off, not wrapped onto a second line */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* What spans the card above the line (notes, errors, quotes, reply bar, files) keeps clear of the round corners: it sits a few
+   pixels inside the card, and its own corners are rounder than a desktop's but smaller than the card's. */
+.composer-root[data-inline] .composer-card > :not(.composer-box, .composer-attach, .composer-send),
+html[data-kb-compact] .composer-card > :not(.composer-box, .composer-attach, .composer-send) {
+  margin-inline: 6px;
+}
+.composer-root[data-inline] .composer-card > :first-child,
+html[data-kb-compact] .composer-card > :first-child {
+  margin-top: 6px;
+}
+.composer-root[data-inline] :is([data-testid="composer-quote"], [data-testid="reply-bar"]),
+html[data-kb-compact] :is([data-testid="composer-quote"], [data-testid="reply-bar"]) {
+  border-radius: 14px;
+}
+/* The Send and Stop circle is 36 px (scaled with --cbtn) inside the full-size touch area: the button keeps its box, and the
+   circle is drawn behind the icon. Every state is the same button, so none changes size. */
+.composer-root[data-inline] .composer-send,
+html[data-kb-compact] .composer-send {
+  position: relative;
+  isolation: isolate;
+  background: transparent;
+}
+.composer-root[data-inline] .composer-send::before,
+html[data-kb-compact] .composer-send::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--cbtn) * 36 / 44);
+  height: calc(var(--cbtn) * 36 / 44);
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: var(--accent);
+}
+/* the focus ring goes round the circle, not round the larger touch area */
+.composer-root[data-inline] .composer-send:focus-visible,
+html[data-kb-compact] .composer-send:focus-visible {
+  outline: none;
+}
+.composer-root[data-inline] .composer-send:focus-visible::before,
+html[data-kb-compact] .composer-send:focus-visible::before {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.composer-root[data-inline] .composer-send,
+html[data-kb-compact] .composer-send {
+  order: 3;
+  grid-column: 3;
+}
+html[data-kb] .composer-root[data-inline] .composer-box {
+  /* whole lines only, so no line is cut in half at the bottom of the box (today's cap, rounded down to a line) */
+  max-height: calc(round(down, min(6.5rem, 25dvh), 1lh) + 2 * var(--cpad));
+}
+/* Above a landscape keyboard the room is short: as before, the text is centred between the buttons and two lines at most. */
 html[data-kb-compact] .composer-root {
   padding-block: 2px;
 }
-html[data-kb-compact] .composer-card {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+html[data-kb-compact] .composer-root .composer-card {
   align-items: center;
   padding-block: 2px;
 }
-html[data-kb-compact] .composer-card > :not(.composer-box, .composer-row) {
-  grid-column: 1 / -1;
-}
-html[data-kb-compact] .composer-row {
-  display: contents;
-}
-html[data-kb-compact] .composer-box {
-  order: 1;
+html[data-kb-compact] .composer-root .composer-box {
+  --cpad: 0px;
   min-height: 0;
-  max-height: 2lh;
-  margin-block: 0;
 }
-html[data-kb-compact] .composer-send {
-  order: 2;
+html[data-kb-compact][data-kb] .composer-root .composer-box {
+  max-height: 2lh;
 }
 /* Landscape phone with the keyboard up leaves ~190 px: the header and banners give way to the box. */
 @media (max-height: 520px) {

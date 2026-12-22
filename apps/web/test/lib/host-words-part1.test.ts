@@ -1,5 +1,6 @@
 // The first-week screens in the agent's computer's own words (lib/hostWords.ts): a Mac reads every sentence exactly as it
-// did, byte for byte; a Windows PC, a Linux box or a computer not known yet never reads "Mac".
+// did, byte for byte; a computer not known yet never reads "Mac". An older bridge may still say 'windows' or 'linux': those
+// read as a computer not known yet.
 import type { Host, WorkerStatusItemT } from '@talos-app/protocol'
 import { describe, expect, it } from 'vitest'
 import { collapseLine } from '../../src/features/cards/logic.ts'
@@ -12,7 +13,9 @@ import { hostSteps, PAIR_WAYS, placeWords } from '../../src/lib/hostWords.ts'
 import { HttpError } from '../../src/lib/http.ts'
 import { statusOf } from '../health/status.ts'
 
-const OTHERS: Array<Host | null> = ['windows', 'linux', null]
+const OTHERS: Array<Host | null> = [null]
+// the protocol's Host still has these two: an older bridge may send them, and they must read as an unknown computer
+const OLD_BRIDGE_HOSTS: Host[] = ['windows', 'linux']
 const MAC_WORD = /\bMac\b/
 
 describe('placeWords', () => {
@@ -21,19 +24,23 @@ describe('placeWords', () => {
       expect(placeWords(t, 'mac')).toBe(t)
   })
   it('elsewhere only the place words change, and "Mac app" is never touched', () => {
-    expect(placeWords('Your Mac is offline.', 'linux')).toBe('Your computer is offline.')
-    expect(placeWords('The Mac is offline.', 'windows')).toBe('Your PC is offline.') // the PC is the PC, as its tray says
-    expect(placeWords('Mac offline', 'windows')).toBe('PC offline')
+    expect(placeWords('Your Mac is offline.', null)).toBe('Your computer is offline.')
+    expect(placeWords('The Mac is offline.', null)).toBe('Your computer is offline.')
     expect(placeWords("Search is off: this Mac's SQLite has no FTS5", null)).toBe(
       "Search is off: this computer's SQLite has no FTS5",
     )
     expect(placeWords('Waiting for the Mac…', null)).toBe('Waiting for your computer…')
-    expect(placeWords('Mac offline', 'linux')).toBe('Computer offline')
-    expect(placeWords('Update the Mac app', 'linux')).toBe('Update the Mac app')
-    expect(placeWords("Talos's Mac is offline. Try again when it is back.", 'windows')).toBe(
-      "Talos's PC is offline. Try again when it is back.",
+    expect(placeWords('Mac offline', null)).toBe('Computer offline')
+    expect(placeWords('Update the Mac app', null)).toBe('Update the Mac app')
+    expect(placeWords("Talos's Mac is offline. Try again when it is back.", null)).toBe(
+      "Talos's computer is offline. Try again when it is back.",
     )
-    expect(placeWords("Zoë's Mac is offline.", 'linux')).toBe("Zoë's computer is offline.")
+    expect(placeWords("Zoë's Mac is offline.", null)).toBe("Zoë's computer is offline.")
+  })
+  it("an older bridge's 'windows' or 'linux' reads exactly like a computer not known yet", () => {
+    for (const h of OLD_BRIDGE_HOSTS)
+      for (const t of ['Your Mac is offline.', 'The Mac is offline.', 'Mac offline', "Zoë's Mac is offline."])
+        expect(placeWords(t, h), `${h} ${t}`).toBe(placeWords(t, null))
   })
 })
 
@@ -73,10 +80,10 @@ describe("hostSteps: commands and controls in each host's words", () => {
       }
     }
   })
-  it('Windows names the tray, never a terminal command', () => {
-    const w = hostSteps('windows')
-    for (const v of Object.values(w)) expect(typeof v === 'function' ? v('1 day') : v).not.toMatch(/talos-app /)
-    expect(w.keyFix).toBe("Your server turned away this PC's key. Ask whoever runs your server to check the key.")
+  it("an older bridge's 'windows' or 'linux' gets the unknown computer's sentences, never a Mac's", () => {
+    const words = (h: Host | null) =>
+      Object.entries(hostSteps(h)).map(([k, v]) => [k, typeof v === 'function' ? v('7 days') : v])
+    for (const h of OLD_BRIDGE_HOSTS) expect(words(h), h).toEqual(words(null))
   })
 })
 
@@ -99,9 +106,7 @@ describe('health', () => {
     const noVoice = statusOf({ beat: { tts: false, sqlite: { fts5: false } } } as never)
     for (const host of OTHERS) {
       const rows = healthRows(offline, { scheduler: undefined, host })
-      expect(rows.find((r) => r.id === 'bridge')?.label).toBe(
-        host === 'windows' ? 'Talos on your PC' : 'Talos on your computer',
-      )
+      expect(rows.find((r) => r.id === 'bridge')?.label).toBe('Talos on your computer')
       for (const r of rows) expect(`${r.label} ${r.detail}`).not.toMatch(MAC_WORD)
       for (const n of healthNotes(noVoice, host)) expect(n).not.toMatch(MAC_WORD)
       for (const kind of ['dropped', 'asleep', 'key_refused', 'mod_quiet', 'superseded'] as const) {
@@ -109,9 +114,14 @@ describe('health', () => {
         expect(`${m.cause} ${m.next}`, `${host} ${kind}`).not.toMatch(MAC_WORD)
       }
     }
-    expect(healthNotes(noVoice, 'windows')[0]).toBe("Spoken replies aren't set up on a Windows PC yet.")
+    for (const h of OLD_BRIDGE_HOSTS) {
+      expect(healthNotes(noVoice, h)).toEqual(healthNotes(noVoice, null))
+      expect(healthRows(offline, { scheduler: undefined, host: h })).toEqual(
+        healthRows(offline, { scheduler: undefined, host: null }),
+      )
+    }
   })
-  it("a Mac's banner wording is unchanged, and Windows gets Titan's key fix", () => {
+  it("a Mac's banner wording is unchanged, and a computer not known yet gets the plain key fix", () => {
     const refused = statusOf({
       bridge: { online: false, last_seen: null, down_since: null, auth_refused_at: '2026-10-29T19:00:00.000Z' },
     } as never)
@@ -119,10 +129,12 @@ describe('health', () => {
     expect(bannerFor(refused, false, undefined, 'mac')?.text).toBe(
       "Your Mac is offline: the server turned away its key, so it can't connect.",
     )
-    expect(bannerFor(refused, false, undefined, 'windows')).toMatchObject({
-      text: "Your PC is offline: the server turned away its key, so it can't connect.",
-      next: "Your server turned away this PC's key. Ask whoever runs your server to check the key.",
+    expect(bannerFor(refused, false, undefined, null)).toMatchObject({
+      text: "Your computer is offline: the server turned away its key, so it can't connect.",
+      next: "Your server turned away this computer's key. Ask whoever runs your server to check the key.",
     })
+    for (const h of OLD_BRIDGE_HOSTS)
+      expect(bannerFor(refused, false, undefined, h)).toEqual(bannerFor(refused, false, undefined, null))
   })
 })
 
@@ -134,9 +146,7 @@ describe('thread sessions', () => {
     const w = sessionWords({ item: item({ error: 'needs_mac' }), now: 0, supervisorOnline: true })
     expect(w.short).toBe('Failed · needs the Mac')
   })
-  it('Linux says attach, Windows says it cannot be opened yet, and neither says Mac', () => {
-    expect(workerErrorText('needs_mac', 'linux')).toMatch(/talos-app supervise attach/)
-    expect(workerErrorText('needs_mac', 'windows')).toMatch(/can't be opened yet/)
+  it('an unknown computer never says Mac', () => {
     for (const host of OTHERS)
       for (const error of ['needs_mac', 'unknown', 'crash_loop'] as const) {
         expect(workerLine(item({ error }), host)).not.toMatch(MAC_WORD)
@@ -144,21 +154,15 @@ describe('thread sessions', () => {
         const away = sessionWords({ item: item({ error }), now: 0, supervisorOnline: false, host })
         for (const w of [live, away]) expect(`${w.short} ${w.long}`).not.toMatch(MAC_WORD)
       }
-    const needs = sessionWords({
-      item: item({ state: 'busy', needs_you: { kind: 'login', since: '2026-10-29T19:00:00.000Z' } } as never),
-      now: Date.parse('2026-10-29T20:00:00Z'),
-      supervisorOnline: true,
-      host: 'linux',
-    })
-    expect(needs.short).toBe('Needs you at your computer · login')
-    const pc = sessionWords({
-      item: item({ state: 'busy', needs_you: { kind: 'login', since: '2026-10-29T19:00:00.000Z' } } as never),
-      now: Date.parse('2026-10-29T20:00:00Z'),
-      supervisorOnline: true,
-      host: 'windows',
-    })
-    expect(pc.short).toBe('Needs you · login') // the PC has no window to answer it in yet
-    expect(pc.long).toMatch(/can't be opened yet/)
+    const waiting = (host: Host | null) =>
+      sessionWords({
+        item: item({ state: 'busy', needs_you: { kind: 'login', since: '2026-10-29T19:00:00.000Z' } } as never),
+        now: Date.parse('2026-10-29T20:00:00Z'),
+        supervisorOnline: true,
+        host,
+      })
+    expect(waiting(null).short).toBe('Needs you at your computer · login')
+    for (const h of OLD_BRIDGE_HOSTS) expect(waiting(h), h).toEqual(waiting(null))
   })
 })
 
@@ -172,7 +176,7 @@ describe('cards and uploads', () => {
   })
   it('elsewhere they name the computer', () => {
     for (const host of OTHERS) {
-      const n = host === 'windows' ? 'PC' : 'computer'
+      const n = 'computer'
       expect(collapseLine(resolvedDialog, { agent: 'Talos', nowMs: 0, host })).toBe(`… Pressing the key on your ${n}`)
       const pin = uploadFailureNote(new TalosClientError('device_not_pinned', 'device_not_pinned'), host)
       expect(pin).toMatch(new RegExp(`approved on your ${n} yet`))

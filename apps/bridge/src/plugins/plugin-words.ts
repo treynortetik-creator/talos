@@ -31,7 +31,6 @@ export const PLUGIN_WORDS = {
   // what the request is answered with
   asked: (key: string) => `Asked the owner to add ${key}. Nothing was installed yet.`,
   badName: 'A plugin is named like name and marketplace, with letters, digits, dots, dashes and underscores only.',
-  rooted: 'On this computer plugins are installed by the administrator, not from the phone. Nothing was done.',
   noClaude: 'Claude Code was not found on this computer, so nothing was installed.',
   unreadableFiles: 'the agent\u2019s plugin files could not be read.',
   already: (key: string) => `${key} is already installed and switched on.`,

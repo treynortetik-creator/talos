@@ -130,7 +130,11 @@ export const cardsFrames = {
           'not_whole',
         )
       if (shownHash(notice.text, noticeSubtitle(row.binding.thread_id, ctx.config.config)) !== act.shown)
-        return deny('card_hash_mismatch', 'What the notification showed does not match this card.', 'shown_mismatch')
+        return deny(
+          'card_hash_mismatch',
+          'What the notification showed does not match this card. Open it in the app.',
+          'shown_mismatch',
+        )
     }
     return this.onCardResolve(
       it,

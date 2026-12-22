@@ -1,8 +1,8 @@
 // Walks a wiki folder and hands back the Markdown files, never leaving the folder.
 // Rules: the root is resolved once (realpath) and everything is checked against that fixed path; symlinks are never
-// followed (counted); hard links, FIFOs and devices are refused (counted); reads use O_NOFOLLOW and check the file
-// again after opening (same inode, regular file, one link, size cap). Wiki text never goes into an error or a count.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, realpathSync, statSync } from 'node:fs';
+// followed (counted); hard links, FIFOs and devices are refused (counted); reads follow no link (the handle's own place is checked) and check the file
+// again after opening (same inode, regular file, one link before and after the open, same change time, size cap). Wiki text never goes into an error or a count.
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import { join, sep } from 'node:path';
 import { ImportError, bump, cmp, type Counts } from './common.ts';
 
@@ -17,6 +17,8 @@ export interface RawNote { text: string; mtimeMs: number; birthtimeMs: number }
 export type ReadFail = 'replaced' | 'hardlink' | 'too_big' | 'non_utf8' | 'binary' | 'unreadable';
 export type ReadResult = { ok: true; raw: RawNote } | { ok: false; reason: ReadFail };
 
+// macOS: the open fails on a link in any component (O_NOFOLLOW together with it is EINVAL there). Elsewhere O_NOFOLLOW.
+const NO_LINKS = process.platform === 'darwin' ? 0x20000000 : constants.O_NOFOLLOW;
 const MD = /\.md$/i;
 const NO_DIRS = new Set(['node_modules']);
 const fold = (key: string): string => key.toLowerCase().normalize('NFC');
@@ -84,22 +86,33 @@ export function scanFolder(rootInput: string, counts: Counts, opts: { maxFiles?:
 
 const decoder = new TextDecoder('utf-8', { fatal: true }); // strips a leading BOM
 
-/** `hooks.afterRealpath` is for tests only: it runs between the path check and the final dev/ino check. */
-export function readEntry(root: string, e: ScanEntry, hooks: { afterRealpath?: () => void } = {}): ReadResult {
+/** `hooks` are for tests only: after the open, after the handle was looked at, and between the path check and the final dev/ino check. */
+export function readEntry(root: string, e: ScanEntry, hooks: { afterOpen?: () => void; afterStat?: () => void; afterRealpath?: () => void } = {}): ReadResult {
   let fd = -1;
   try {
-    fd = openSync(e.abs, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    // A look by name right before the open. The handle alone misses a hard link taken away after it (one name left); the link
+    // and the unlink each move the change time. The same rule as the bridge's isSameOneNameFile (safe-open.ts).
+    const look = lstatSync(e.abs, { bigint: true });
+    fd = openSync(e.abs, constants.O_RDONLY | NO_LINKS | constants.O_NONBLOCK);
+    hooks.afterOpen?.();
     const st = fstatSync(fd, { bigint: true });
+    hooks.afterStat?.();
     if (!st.isFile() || st.dev !== e.dev || st.ino !== e.ino) return { ok: false, reason: 'replaced' };
-    if (st.nlink > 1n) return { ok: false, reason: 'hardlink' };
+    if (look.nlink > 1n || st.nlink > 1n) return { ok: false, reason: 'hardlink' };
+    if (look.nlink !== 1n || st.nlink !== 1n) return { ok: false, reason: 'replaced' };
+    if (look.dev !== st.dev || look.ino !== st.ino || look.ctimeNs !== st.ctimeNs) return { ok: false, reason: 'replaced' };
     if (st.size > BigInt(MAX_FILE_BYTES)) return { ok: false, reason: 'too_big' };
-    // O_NOFOLLOW only covers the last name: make sure no folder on the way turned into a link.
+    // Where the handle itself is: a path asked by name can be swapped before and after it is asked. On macOS the open above
+    // already refused any link; Linux has no such flag, so the kernel is asked. This and the flag are this app's own copy of
+    // openResolvedNoFollow in the bridge (apps/bridge/src/safe-open.ts), which it cannot import: change both together.
+    if (process.platform === 'linux' && readlinkSync(`/proc/self/fd/${fd}`) !== e.abs) return { ok: false, reason: 'replaced' };
+    // A folder on the way may have turned into a link since the open.
     let real: string;
     try { real = realpathSync.native(e.abs); } catch { return { ok: false, reason: 'replaced' }; }
     if (real !== e.abs || !real.startsWith(root + sep)) return { ok: false, reason: 'replaced' };
     hooks.afterRealpath?.();
     // And what the resolved path points at now must still be the very file we hold open.
-    try { const again = lstatSync(real, { bigint: true }); if (!again.isFile() || again.dev !== st.dev || again.ino !== st.ino) return { ok: false, reason: 'replaced' }; } catch { return { ok: false, reason: 'replaced' }; }
+    try { const again = lstatSync(real, { bigint: true }); if (!again.isFile() || again.nlink !== 1n || again.ctimeNs !== st.ctimeNs || again.dev !== st.dev || again.ino !== st.ino) return { ok: false, reason: 'replaced' }; } catch { return { ok: false, reason: 'replaced' }; }
     const buf = Buffer.alloc(MAX_FILE_BYTES + 1);
     let n = 0;
     for (;;) {

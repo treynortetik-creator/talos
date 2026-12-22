@@ -3,15 +3,7 @@
 import { type RefObject, useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import {
-  LINUX_CONFIRM_STEP,
-  LINUX_PAIR,
-  MAC_APP_CONNECT,
-  MAC_PHONE_LINK,
-  PAIR_WAYS,
-  PC_PAIR,
-  useHost,
-} from '../../lib/hostWords.ts'
+import { MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { createHttp } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { getPlatform } from '../../lib/platform.ts'
@@ -263,10 +255,6 @@ export function EnrollPage() {
         <Card mascot="pleased" title={`Set up ${agent} on this device`}>
           {macApp ? (
             <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>
-          ) : host === 'windows' ? (
-            <p className="m-0 text-text-2">{PC_PAIR}</p>
-          ) : host === 'linux' ? (
-            <p className="m-0 text-text-2">{LINUX_PAIR}</p>
           ) : host === 'mac' ? (
             <p className="m-0 text-text-2">{MAC_PHONE_LINK}</p>
           ) : (

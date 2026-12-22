@@ -100,6 +100,8 @@ export type SnapshotOpts = {
   openSeams?: import('./snapshot-stage.ts').OpenSeams
   /** Tests only: the platform and descriptor lookup the copy's open checks use (snapshot-copy.ts). */
   platform?: NodeJS.Platform
+  /** Tests only: the open of a file a copy point reads (snapshot-copy.ts openSrc). */
+  copyOpen?: typeof import('node:fs/promises').open
   copyFdPath?: (fd: number) => Buffer | undefined
   /** Tests only: the clone call of a copy point (snapshot-copy.ts). */
   clone?: (fd: number, dest: Buffer) => void
@@ -721,6 +723,7 @@ async function copyInto(o: SnapshotOpts, folder: string, threadDir: string): Pro
         leftOutTop: leftOutOfPoint,
         isTmp: isRestoreTmpName,
         ...(o.beforeOpen ? { beforeOpen: o.beforeOpen } : {}),
+        ...(o.copyOpen ? { openSrc: o.copyOpen } : {}),
         ...(o.platform ? { platform: o.platform } : {}),
         ...(o.copyFdPath ? { fdPath: o.copyFdPath } : {}),
         ...(o.clone ? { clone: o.clone } : {}),

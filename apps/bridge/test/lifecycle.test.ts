@@ -55,7 +55,8 @@ describe('reconnect', () => {
     const hellos = () => h.relay.frames.filter((r) => r.direction === 'from_bridge' && r.frame.type === 'hello').length
     expect(hellos()).toBe(1)
     h.relay.dropBridge()
-    await waitFor(() => !h.relay.bridgeConnected)
+    // down on the bridge's side too, or advanceSteps would bring it back
+    await waitFor(() => !h.relay.bridgeConnected && h.bridge.client?.connected === false)
     await sleep(50)
     await advanceSteps(clock, 900, 300)
     expect(h.relay.bridgeConnected).toBe(false)

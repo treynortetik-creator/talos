@@ -10,7 +10,7 @@ import { FAKE_THREAD, fakeClock, fakeSdkQuery } from '@talos-app/testkit'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { macAppHome } from '../../src/supervisor/main-config.ts'
 import { appHoldsThread, startSupervisorSdk, superviseHost } from '../../src/supervisor/sdk-mac-host.ts'
-import { writeWake } from '../../src/worker/files.ts'
+import { writeControl, writeWake } from '../../src/worker/files.ts'
 import { takeHandoff } from '../../src/worker-lifecycle/index.ts'
 
 const dirs: string[] = []
@@ -44,21 +44,26 @@ describe('the app holds a thread while workers.json lists it', () => {
     expect(appHoldsThread(home, 'trip')).toBe(true)
   })
 
-  const rig = () => {
+  const rig = (platform: NodeJS.Platform = 'darwin') => {
     const userHome = tmpHome()
     const home = macAppHome(userHome)
     mkdirSync(home, { recursive: true })
     const audits: Array<[string, Record<string, string> | undefined]> = []
+    const posts: Array<[text: string, quiet: boolean | undefined]> = []
     const sdk = fakeSdkQuery()
     let plans = 0
     const w = (() => {
       const was = superviseHost.platform
-      superviseHost.platform = 'darwin'
+      superviseHost.platform = platform
       try {
         return startSupervisorSdk(
           {
             home,
             port: () => ({
+              post: async (_t: string, text: string, quiet?: boolean) => {
+                posts.push([text, quiet])
+                return 'sent'
+              },
               launch: {
                 plan: () => {
                   plans++
@@ -91,7 +96,7 @@ describe('the app holds a thread while workers.json lists it', () => {
         action: 'pointer',
       })
     const why = () => audits.filter(([e]) => e === 'sdk_start_held').map(([, f]) => f?.why)
-    return { home, w, wake, why, plans: () => plans }
+    return { home, w, wake, why, posts, plans: () => plans }
   }
 
   it('a message for a thread the app still holds waits, owed, and nothing is planned', async () => {
@@ -114,6 +119,23 @@ describe('the app holds a thread while workers.json lists it', () => {
     await flush()
     expect(x.why()).not.toContain('the pane engine still holds this thread')
   })
+
+  for (const platform of ['darwin', 'linux'] as const)
+    it(`a line about what Talos did by itself reaches the port as quiet, a tap’s line does not (${platform})`, async () => {
+      const x = rig(platform)
+      putWorkers(x.home, JSON.stringify({ v: 1, threads: {} }))
+      await x.w.runner.restore()
+      // two hours old: refused with a line, whatever the thread is doing
+      const at = new Date(fakeClock().now() - 2 * 3_600_000).toISOString()
+      const park = { v: 1 as const, thread_id: 'trip', message_ids: [], at, action: 'park' as const }
+      writeControl(x.home, { ...park, reason: 'governor' })
+      await x.w.tick()
+      await flush()
+      writeControl(x.home, { ...park, reason: 'control', by: 'owner' })
+      await x.w.tick()
+      await flush()
+      expect(x.posts.map(([, quiet]) => quiet)).toEqual([true, false])
+    })
 })
 
 describe('the hand-over file’s text (the same vectors as the app’s Swift tests)', () => {

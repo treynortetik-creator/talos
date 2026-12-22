@@ -10,6 +10,20 @@ import { MAIN_ENV } from '@talos-app/protocol'
 import { ALWAYS_DROP, isInheritedClaudeVar, SESSION_MARKERS } from '../claude-env.ts'
 import { parseProcArgs2Environ, readProcArgs2 } from './proc-args.ts'
 
+/**
+ * The variables that once carried a sign-in token to a launch (the Windows tray's token file, since removed). Nothing sets them
+ * now, and a launch never takes one from a login profile: they are dropped wherever an environment is built (dropTokenEnv),
+ * and a supervisor.json `env` that names one is refused (main-config.ts).
+ */
+export const TOKEN_ENV_NAMES = ['CLAUDE_CODE_OAUTH_TOKEN', 'TALOS_APP_OAUTH_TOKEN_FILE'] as const
+
+/** `env` without the token variables (a copy). */
+export function dropTokenEnv(env: Record<string, string>): Record<string, string> {
+  const out = { ...env }
+  for (const k of TOKEN_ENV_NAMES) delete out[k]
+  return out
+}
+
 /** The terminal's own variables: never the agent's. */
 export const TERMINAL_ONLY = new Set([
   'TERM_PROGRAM',

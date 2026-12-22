@@ -91,6 +91,13 @@ const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, t(ms)))
 
 async function realRig(): Promise<Rig & { replay: Replay }> {
   const rp = await startReplay()
+  // The real relay passes an ok device.pinned on only for a device it holds, so it holds the one the fixture names. Unknown
+  // and revoked ones are late-pin-push.test.ts (the fake relay keeps no device list).
+  rp.relay.runtime.store.db
+    .prepare(
+      'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 0, 0, ?)',
+    )
+    .run(fixture('device.pinned').device_id, 'phone', '{}', 'b', 0)
   let n = 0
   const mk = (
     name: string,

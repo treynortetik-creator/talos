@@ -167,10 +167,249 @@ function plainSegment(seg: string): boolean {
  */
 const SLASH_BASE64 = /(?<![^\s"'`=:([{,<>])(?!\/)[A-Za-z0-9+/]{32,}={0,2}(?=$|[\s"'`,;)\]}<>]|\.(?:\s|$))/g
 function slashBase64(m: string): string {
-  if (!m.includes('/')) return m // the run rule below takes a run with no slash
-  const core = m.replace(/=+$/, '')
+  // a slash written escaped (JSON's \/, a URL's %2F) is a slash (#2080); the cut is judged on the unescaped text
+  const plain = m.replace(/\\\/|%2F/gi, '/').replace(/%2B/gi, '+')
+  // no slash: the run rule below takes the run, unless a %2B split it (then it would see only short pieces)
+  if (!plain.includes('/')) return /%2B/i.test(m) ? '[redacted]' : m
+  const core = plain.replace(/(?:=|%3D)+$/i, '')
   if (!/[A-Z]/.test(core) || !/[a-z]/.test(core) || !/[0-9]/.test(core)) return m
   return core.split('/').every(plainSegment) ? m : '[redacted]'
+}
+
+// The same rule where a slash may also be written escaped, JSON's \/ or a URL's %2F or %2B (#2080): derived from the one above, so the two cannot drift.
+const SLASH_BASE64_ESC = (() => {
+  const src = SLASH_BASE64.source.replace(
+    '(?!\\/)[A-Za-z0-9+/]{32,}={0,2}',
+    '(?!\\/|\\\\/|%2F)(?:[A-Za-z0-9+/]|\\\\/|%2F|%2B){32,}(?:=|%3D){0,2}',
+  )
+  // if the rule above is edited so the replace finds nothing, fail at load rather than quietly lose the escaped forms
+  if (src === SLASH_BASE64.source) throw new Error('SLASH_BASE64_ESC: the base rule changed; update its escaped twin')
+  return new RegExp(src, 'gi')
+})()
+
+// ssh-keygen -N <new passphrase> and -P <old passphrase> (an empty one is no secret). The rule's one principle: reading quotes or
+// separators may only ever PREVENT a cut when it is certain; when it is unsure, the value is cut. A quote counts only when every quote
+// on the line pairs up; a separator counts only outside quotes and brackets, and only when the next word is scp, sftp or rsync. Then that
+// tool's own -P stays (a port of 1 to 5 digits, or rsync's bare -P with a source and a destination after it; the case #2019 was about) and everything else is still cut.
+// Lines are read apart (a newline not after a backslash resets everything, except that a flag waiting for its value reads on), and
+// every other -N / -P on the line is cut. A flag-looking word inside a quoted comment (-C "ci -Prod") is cut too: it cannot be
+// told from a stray quote hiding a real flag.
+type Cut = [number, number]
+// the word after a separator: scp, sftp or rsync, with an optional sudo and a path in front (no flag, quote or bracket in what it skips)
+const PORT_TOOL = /\s*(?:sudo\s+)?(?:(?!-)[^\s"'`$(){};|&\\]*\/)?(scp|sftp|rsync)(?=\s|$)/y
+// scp and sftp take a port after -P
+const PORT_VALUE = /[ \t]*\d{1,5}(?=\s|$)/y
+// rsync's -P takes no value: the plain word after it is the source, but only where a destination (another word, no flag and no bracket or comment) follows
+const RSYNC_SOURCE = /[ \t]+(?!-)[^\s;|&"'`(){}[\]<>\\\u201c\u201d\u2018\u2019]+[ \t]+["']?[\p{L}\p{N}_./~$@*:]/uy
+const at = (re: RegExp, s: string, i: number) => {
+  re.lastIndex = i
+  return re.exec(s)
+}
+const WS = /\s/
+const wordStart = (c: string | undefined) => c === undefined || WS.test(c) || c === '='
+// the character after a closing \" in JSON-escaped text: a space, the end, or punctuation that follows a value
+const jsonQuoteEnd = (s: string, k: number) =>
+  s[k] === '\\' && s[k + 1] === '"' && /^[\s,}\]:")|&;]?$/.test(s[k + 2] ?? '')
+// What the closer searches learned on this line, per kind: a search that found nothing from `none` on, and the last closer found
+// (`k`) with the start (`from`) it was found from. A later search that starts at or after `from` and not after `k` has the same
+// answer, so a crafted line cannot make every flag read to its far end again and stay linear.
+type Seen = { none: number; from: number; k: number }
+const seen: Record<'dq' | 'sq' | 'json', Seen> = {
+  dq: { none: Number.POSITIVE_INFINITY, from: 0, k: -1 },
+  sq: { none: Number.POSITIVE_INFINITY, from: 0, k: -1 },
+  json: { none: Number.POSITIVE_INFINITY, from: 0, k: -1 },
+}
+function resetSeen(): void {
+  for (const v of Object.values(seen)) {
+    v.none = Number.POSITIVE_INFINITY
+    v.k = -1
+  }
+}
+/** Runs `find` from `at` unless an earlier search on this line already knows the answer. */
+function cached(kind: 'dq' | 'sq' | 'json', at: number, find: () => number): number {
+  const v = seen[kind]
+  if (at >= v.none) return -1
+  if (v.k >= 0 && at >= v.from && at <= v.k) return v.k
+  const k = find()
+  if (k < 0) v.none = at
+  else {
+    v.from = at
+    v.k = k
+  }
+  return k
+}
+function closeJson(s: string, from: number): number {
+  return cached('json', from, () => {
+    for (let k = s.indexOf('\\"', from); k >= 0; k = s.indexOf('\\"', k + 1)) if (jsonQuoteEnd(s, k)) return k
+    return -1
+  })
+}
+function closeQuote(s: string, at: number, q: string): number {
+  return cached(q === "'" ? 'sq' : 'dq', at + 1, () => {
+    if (q === "'") return s.indexOf("'", at + 1)
+    for (let k = at + 1; k < s.length; k++) {
+      if (s[k] === '\\') k++
+      else if (s[k] === '"') return k
+    }
+    return -1
+  })
+}
+/** Where the value after -N / -P at `j` ends: [cut it up to here, or -1 for an empty value; where scanning goes on]. */
+function sshValue(s: string, j: number): [number, number] {
+  const n = s.length
+  if (s.startsWith('[redacted]', j)) return [-1, j + 10]
+  if (s[j] === '\\' && s[j + 1] === '"') {
+    const k = closeJson(s, j + 2)
+    if (k < 0) return [n, n]
+    return k === j + 2 ? [-1, k + 2] : [k + 2, k + 2]
+  }
+  if (s[j] === '"' || s[j] === "'") {
+    const k = closeQuote(s, j, s[j] as string)
+    if (k < 0) return [n, n]
+    return k === j + 1 ? [-1, k + 1] : [k + 1, k + 1]
+  }
+  let k = j
+  while (k < n && !WS.test(s[k] as string) && s[k] !== '"' && s[k] !== "'") {
+    if (s[k] === '\\') {
+      if (jsonQuoteEnd(s, k)) break
+      k++
+    }
+    k++
+  }
+  return [Math.min(k, n), Math.min(k, n)]
+}
+/** The end (exclusive) of a quoted span that opens at `i`, or -1 when it is not certain: it must open at the start of a word, close on this line, and be followed by a space, the end or closing punctuation. */
+function quoteSpan(s: string, i: number): number {
+  if (!wordStart(s[i - 1])) return -1
+  if (s[i] === '\\' && s[i + 1] === '"') {
+    const k = closeJson(s, i + 2)
+    return k < 0 ? -1 : k + 2
+  }
+  const k = closeQuote(s, i, s[i] as string)
+  return k >= 0 && /^[\s;|&)}\],:]?$/.test(s[k + 1] ?? '') ? k + 1 : -1
+}
+/**
+ * Whether every quote on the line, from its first ssh-keygen on, pairs up for certain. One stray quote (an apostrophe in a word, an
+ * unclosed quote, a closer of a quote opened before the command) could pair with a later one and hide a flag between them, so on such
+ * a line no quoted text is skipped and no separator is trusted: every flag is cut.
+ */
+function quotesCertain(s: string, from: number): boolean {
+  for (let k = from; k < s.length; k++) {
+    const c = s[k]
+    if (c === '\\' && s[k + 1] !== '"') k++
+    else if (c === '"' || c === "'" || c === '\\') {
+      const end = quoteSpan(s, k)
+      if (end < 0) return false
+      k = end - 1
+    }
+  }
+  return true
+}
+/**
+ * Records the value ranges to cut, from just after the line's first ssh-keygen to its end. Where the next command looks like scp, sftp or
+ * rsync, only that tool's own -P is left alone; reading never stops there, because the separator or the tool may be part of a comment, a
+ * quote or a sentence, and `$KG -N pw` or another tool's -P may follow.
+ */
+function sshCuts(s: string, start: number, cuts: Cut[], certain: boolean): void {
+  const n = s.length
+  let i = start
+  let depth = 0 // open $( )
+  let tick = false // inside backticks
+  let quoted = 0 // the end of the certain quoted span being read
+  let tool = '' // the scp, sftp or rsync being read
+  while (i < n) {
+    const c = s[i] as string
+    const prev = s[i - 1]
+    // any separator ends the tool, quoted or not; so does rsync's first word that is no flag
+    const sep = c === '\\' ? s[i + 1] : c
+    if (sep === ';' || sep === '|' || sep === '&' || sep === '\n') tool = ''
+    // so do an escape, a substitution or another ssh-keygen inside its arguments, and a character no plain rsync flag has
+    else if (c === '\\' || c === '(' || c === '`' || (c === 's' && s.startsWith('ssh-keygen', i))) tool = ''
+    else if (tool === 'rsync' && (WS.test(prev as string) ? c !== '-' && !WS.test(c) : !/[\w=.,/:@%+~\s-]/.test(c)))
+      tool = ''
+    if (c === '\\' && s[i + 1] !== '"') {
+      i += 2
+      continue
+    }
+    if (c === '"' || c === "'" || c === '\\') {
+      // a certain quoted span only keeps a separator inside it from ending the command; a flag inside it is cut like any other
+      const end = certain ? quoteSpan(s, i) : -1
+      if (end > 0) quoted = end
+      i += c === '\\' ? 2 : 1
+      continue
+    }
+    if (i < quoted) {
+      // inside a quoted span: only a flag counts
+      if (!(c === '-' && (s[i + 1] === 'N' || s[i + 1] === 'P') && prev !== undefined && WS.test(prev))) {
+        i++
+        continue
+      }
+    }
+    if (c === '`') tick = !tick
+    else if (c === '(' || c === '{') depth++
+    else if ((c === ')' || c === '}') && depth > 0) depth--
+    else if (c === '-' && (s[i + 1] === 'N' || s[i + 1] === 'P') && prev !== undefined && WS.test(prev)) {
+      if (s[i + 1] === 'P' && tool !== '' && at(tool === 'rsync' ? RSYNC_SOURCE : PORT_VALUE, s, i + 2)) {
+        i += 2
+        continue
+      }
+      tool = '' // a flag that is not the tool's own: this may still be ssh-keygen's text
+      let j = i + 2
+      while (j < n && WS.test(s[j] as string)) j++
+      if (j < n) {
+        const [cutTo, next] = sshValue(s, j)
+        if (cutTo > j) cuts.push([j, cutTo])
+        // read on from the value's own start, not its end: a quote that paired wrongly may have swallowed a flag, and that one is cut too
+        i = next > j && cutTo > j ? j : Math.max(next, i + 2)
+        continue
+      }
+    } else if (certain && depth === 0 && !tick && i >= quoted && (c === ';' || c === '|' || c === '&')) {
+      const len = c !== ';' && s[i + 1] === c ? 2 : 1
+      const next = c !== '&' || len === 2 ? at(PORT_TOOL, s, i + len) : null
+      if (next) {
+        tool = next[1] as string
+        i += len + next[0].length
+        continue
+      }
+    }
+    i++
+  }
+}
+function sshLine(s: string): string {
+  const first = s.search(/\bssh-keygen\b/)
+  if (first < 0) return s
+  const cuts: Cut[] = []
+  resetSeen()
+  const certain = quotesCertain(s, first)
+  sshCuts(s, first + 'ssh-keygen'.length, cuts, certain)
+  let out = ''
+  let pos = 0
+  for (const [x, y] of cuts.sort((p, q) => p[0] - q[0])) {
+    if (y <= pos) continue // inside a cut already made
+    out += `${s.slice(pos, Math.max(x, pos))}[redacted]`
+    pos = y
+  }
+  return out + s.slice(pos)
+}
+function redactSshKeygen(t: string): string {
+  if (!t.includes('ssh-keygen')) return t
+  const lines = t.split(/((?<!\\)\n)/) // lines at even places, their newlines at odd ones
+  const out: string[] = []
+  for (let k = 0; k < lines.length; k += 2) {
+    let line = lines[k] as string
+    // a flag at the end of a line takes the value on a later one (blank lines between are skipped), and a line that starts with the flag
+    // follows an ssh-keygen line (the old rule's \s before -N was that newline): read the lines as one. Only the newest piece is tested.
+    const keygen = /\bssh-keygen\b/.test(line)
+    let waiting = /(?:^|\s)-[NP]\s*$/.test(line)
+    while (keygen && k + 2 < lines.length && (waiting || /^-[NP]/.test(lines[k + 2] as string))) {
+      const piece = lines[k + 2] as string
+      waiting = /(?:^|\s)-[NP]\s*$/.test(piece) || (waiting && /^\s*$/.test(piece))
+      line += `${lines[k + 1]}${piece}`
+      k += 2
+    }
+    out.push(sshLine(line), (lines[k + 1] as string | undefined) ?? '')
+  }
+  return out.join('')
 }
 
 export function redact(text: string, o: RedactOptions = {}): string {
@@ -192,16 +431,8 @@ export function redact(text: string, o: RedactOptions = {}): string {
         /(--(?:password|passphrase|pass|token)(?:=|\s+))(?!\[redacted\])(?:"[^"\n]*"|'[^'\n]*'|(?:-(?![-A-Za-z](?:\s|$))|[^\s"'-])[^\s"']*)/gi,
         '$1[redacted]',
       )
-      // ssh-keygen -N <new passphrase> and -P <old passphrase> (an empty one is no secret). Twice: one match per ssh-keygen,
-      // and `ssh-keygen -p` carries both; the second pass skips the value already cut and reaches the other.
-      .replace(
-        /(\bssh-keygen\b[^\n]{0,200}?\s-[NP]\s*)(?!\[redacted\])(?:"[^"\n]+"|'[^'\n]+'|[^\s"']+)/g,
-        '$1[redacted]',
-      )
-      .replace(
-        /(\bssh-keygen\b[^\n]{0,200}?\s-[NP]\s*)(?!\[redacted\])(?:"[^"\n]+"|'[^'\n]+'|[^\s"']+)/g,
-        '$1[redacted]',
-      )
+      // ssh-keygen -N <new passphrase> and -P <old passphrase> (an empty one is no secret): see redactSshKeygen
+      .replace(/[\s\S]+/, (all) => redactSshKeygen(all))
       // auth headers first, scheme and credential together, so the generic rule below cannot eat only the scheme
       .replace(/(TalosBridge\s+)[^\s,;"']+/gi, '$1[redacted]')
       .replace(/(Bearer\s+)[^\s,;"']+/gi, '$1[redacted]')
@@ -258,7 +489,7 @@ export function redact(text: string, o: RedactOptions = {}): string {
       // lets the agent answer as the bot, so no log line, report or tail may ever carry one
       .replace(/xox[abprs]-[A-Za-z0-9-]{10,}/g, '[redacted]')
       // a bare base64 secret with a slash in it: cut whole unless it reads as a path (the rule below would leave its short ends)
-      .replace(SLASH_BASE64, (m) => (o.log || o.withoutBase64Slash ? m : slashBase64(m)))
+      .replace(SLASH_BASE64_ESC, (m) => (o.log || o.withoutBase64Slash ? m : slashBase64(m)))
       // anything that looks like a key or token: 32+ URL-safe or base64 characters in a row (a slash ends the run, so a path or an address is safe here; a bare base64 value with a slash is cut above)
       .replace(/[A-Za-z0-9_+-]{32,}={0,2}/g, (m) => (o.log ? m : '[redacted]'))
       // the value of a pair whose name an earlier rule already hid (an AWS secret written as secret=value or secret:value)

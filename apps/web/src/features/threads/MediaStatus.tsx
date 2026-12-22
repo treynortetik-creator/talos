@@ -7,7 +7,7 @@ export function MediaStatus({
   onLoad,
   removedDays,
 }: {
-  state: 'fetching' | 'failed' | 'gone' | 'removed'
+  state: 'fetching' | 'failed' | 'gone' | 'removed' | 'unopened'
   what: string
   /** For `removed`: the storage setting's day count, when the Mac said it. */
   removedDays?: number | null
@@ -36,9 +36,14 @@ export function MediaStatus({
         </button>
       </span>
     )
+  // unopened: the Mac was not asked, so the line says nothing about it
   return (
-    <span role="alert" data-testid="media-failed" className="flex flex-wrap items-center gap-x-3">
-      <span>Couldn't load {what}. Your Mac may be offline, or the file is gone.</span>
+    <span role="alert" data-testid={`media-${state}`} className="flex flex-wrap items-center gap-x-3">
+      <span>
+        {state === 'unopened'
+          ? `Couldn't open ${what} here. Try again, or open it on another device.`
+          : `Couldn't load ${what}. Your Mac may be offline, or the file is gone.`}
+      </span>
       <button type="button" onClick={onRetry} className="min-h-11 text-accent-text underline">
         Retry
       </button>

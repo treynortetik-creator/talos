@@ -262,6 +262,21 @@ export class MainRuntime {
       await this.active.stop(opts)
     }).finally(applied)
   }
+  /**
+   * Ends the bridge this supervisor hosts for the SDK (the owner's restart of a hung or disconnected one): the next start launches a
+   * new one. It runs in the queue, so it lands between a stop and the start after it. A pane's Main hosts none: nothing to close.
+   */
+  closeBridge() {
+    return this.serial(async () => {
+      if (this.active === this.sdk) await this.sdk.bridge.closeForRestart()
+    })
+  }
+  /** The owner's restart is over (started, failed, waiting, or stopped by the owner): a bridge it closed and did not replace is retried. */
+  reviveBridge() {
+    return this.serial(async () => {
+      if (this.active === this.sdk) this.sdk.bridge.retryIfDown()
+    })
+  }
   private paneGone() {
     return this.mac ? this.mac.paneGone() : Promise.resolve(true)
   }

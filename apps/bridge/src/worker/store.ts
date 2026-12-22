@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS offer_rewake (
 ${INBOUND_CLAIMS_SCHEMA}
 CREATE TABLE IF NOT EXISTS claim_settled (
   message_id TEXT PRIMARY KEY,
-  at INTEGER NOT NULL
+  at INTEGER NOT NULL,
+  retired TEXT
 );
 CREATE TABLE IF NOT EXISTS main_handover (
   message_id TEXT PRIMARY KEY,
@@ -69,6 +70,9 @@ CREATE TABLE IF NOT EXISTS card_raisers (
 /** `main`, or `worker:<thread_id>`. */
 export type Claimer = 'main' | `worker:${string}`
 
+/** Why a message nobody read was claimed as its session's own (`supersede`): a copy was sent again, the owner dropped it, or it waited too long. */
+export type Retired = 'resent' | 'dropped' | 'too_old'
+
 /** A message a worker took with `read_inbound` and nobody has yet seen answered, or reported unanswered. */
 /** `thread_id` is the session that claimed it (the route); `message_thread` is where the message was sent (a sub-thread, for a parent's lead). */
 export type OpenClaim = { message_id: string; thread_id: string; message_thread: string; at: number; kind: string }
@@ -87,7 +91,8 @@ export type RouteRow = {
 /**
  * A message the thread's session did not take, parked for the owner to decide (docs/OPTION-C.md "A message nobody picks up"). One row per
  * parked message; the route row stays unclaimed beside it. `taken_at`: the owner chose Have Main take it (set before anything is done, so a
- * stop at any step is finished by the next start). `kept_at`: the owner chose Keep waiting (or the card ran out): no new card for it.
+ * stop at any step is finished by the next start). `kept_at`: the owner chose Keep waiting (or the card ran out): no new card for it,
+ * unless its reason is one where waiting can never work (switched off, files).
  */
 export type OfferRow = {
   message_id: string
@@ -118,6 +123,8 @@ export class WorkerStore {
     )
     // A routing table made before `held_files` has no row waiting for its files.
     this.addColumn('worker_routes', 'held_files', 'INTEGER NOT NULL DEFAULT 0')
+    // A settled mark from before `retired` does not say why: it reads as the session's own claim, as it did then.
+    this.addColumn('claim_settled', 'retired', 'TEXT')
   }
 
   /**
@@ -165,7 +172,7 @@ export class WorkerStore {
           r.cold ? 1 : 0,
           r.held_files ? 1 : 0,
         )
-      if (res.changes === 1 && supersedes !== undefined) this.supersede(supersedes, r.thread_id, r.woke_at)
+      if (res.changes === 1 && supersedes !== undefined) this.supersede(supersedes, r.thread_id, r.woke_at, 'resent')
       return res.changes === 1
     }
     const added = supersedes === undefined ? add() : this.db.transaction(add)()
@@ -193,16 +200,31 @@ export class WorkerStore {
   }
 
   /**
-   * Retires a message the session has NOT read in favour of a copy that is sent again (router/session-error-cards.ts Retry): claimed as the
-   * session's own and settled, so `read_inbound` never returns it beside the copy (the agent would answer twice) and main's deadline cannot take
-   * it. False when someone already claimed it (it was read: the copy is then a real retry and nothing is retired).
+   * Retires a message the session has NOT read (`why`: a copy is sent again, router/session-error-cards.ts Retry; the owner dropped it; it
+   * waited too long): claimed as the session's own and settled, so `read_inbound` never returns it (beside a copy, the agent would answer
+   * twice) and main's deadline cannot take it. The reason is kept (`retiredAs`), so no card says the session answered it. False when someone
+   * already claimed it (it was read: a copy is then a real retry and nothing is retired).
    */
-  supersede(messageId: string, thread: string, now: number): boolean {
+  supersede(messageId: string, thread: string, now: number, why: Retired): boolean {
     return this.db.transaction(() => {
       const took = this.claim(messageId, `worker:${thread}`, now)
-      if (took) this.settleClaims([messageId], now)
+      if (took)
+        this.db
+          .query(
+            `INSERT INTO claim_settled(message_id, at, retired) VALUES (?, ?, ?)
+             ON CONFLICT(message_id) DO UPDATE SET retired = excluded.retired`,
+          )
+          .run(messageId, now, why)
       return took
     })()
+  }
+
+  /** Why nobody read this message although its session holds the claim (`supersede`); undefined when the session took it itself. */
+  retiredAs(messageId: string): Retired | undefined {
+    const r = this.db.query('SELECT retired FROM claim_settled WHERE message_id = ?').get(messageId) as {
+      retired: Retired | null
+    } | null
+    return r?.retired ?? undefined
   }
 
   claimedBy(messageId: string): Claimer | undefined {
@@ -372,6 +394,18 @@ export class WorkerStore {
    */
   beginMainHandover(messageId: string, now: number): void {
     this.db.query('INSERT OR IGNORE INTO main_handover(message_id, at) VALUES (?, ?)').run(messageId, now)
+  }
+
+  /**
+   * Main's claim of a routed message and its hand-over row, in one transaction: both stand or neither does. False when someone has the
+   * message; throws when the database refuses the write, and then nobody has claimed it.
+   */
+  claimMainHandover(messageId: string, now: number): boolean {
+    return this.db.transaction(() => {
+      if (!this.claim(messageId, 'main', now)) return false
+      this.beginMainHandover(messageId, now)
+      return true
+    })()
   }
 
   /** Main has the message (or the repeat was given up): the hand-over row goes, and so does the parked message's offer, in one step. */

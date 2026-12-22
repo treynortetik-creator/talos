@@ -545,6 +545,11 @@ export interface SecretStore {
   get(service: string, account: string): Promise<string | undefined>
   /** Never replaces an item it cannot read (`not_ours`, `locked`): that throws instead. */
   set(service: string, account: string, value: string): Promise<void>
+  /**
+   * Create only, as one step of the store itself, so it holds between processes too: true when the value was written, false when an
+   * item is already there (left as it is, not read). Only the macOS Keychain has it.
+   */
+  setIfAbsent?(service: string, account: string, value: string): Promise<boolean>
   delete(service: string, account: string): Promise<void>
   /**
    * Is the item there? Asked WITHOUT reading its value (no secret is read into the process), and it never writes, moves or copies.

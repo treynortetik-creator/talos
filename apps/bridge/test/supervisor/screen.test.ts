@@ -17,10 +17,13 @@ import {
   isFrameRule,
   liveDevChannels,
   liveDialog,
+  notLoggedIn,
   resumeMissing,
   type Screen,
   stripEscapes,
+  tokenRefused,
 } from '../../src/supervisor/screen.ts'
+import { parseCapture } from '../../src/supervisor/tmux-commands.ts'
 
 const FIX = resolve(import.meta.dir, '../../../desktop/Tests/Fixtures')
 const rows = (path: string) => readFileSync(resolve(FIX, path), 'utf8').split('\n')
@@ -289,5 +292,56 @@ describe('a stale or live login line on the real 2.1.346 panes (#1453)', () => {
   })
   it('a `Not logged in · run /login` status line under the box is a live login, in any case', () => {
     expect(liveDialog(rows('synthetic/login-expired-reconstructed.txt')).kind).toBe('login_expired')
+  })
+})
+
+// Claude Code's own sign-in screens (the real 2.1.322 captures, apps/desktop/Tests/Fixtures/real-first-start-2.1.322)
+describe('Claude Code refusing the token', () => {
+  const capture = parseCapture(
+    readFileSync(
+      new URL('../../../desktop/Tests/Fixtures/real-first-start-2.1.322/token-refused-401.txt', import.meta.url),
+      'utf8',
+    ),
+  )
+  it('the real capture: the last answer is the 401', () => {
+    expect(tokenRefused(capture)).toBe(true)
+  })
+  it('a later answer clears it; other errors and a quote of it are not a refusal', () => {
+    expect(tokenRefused([...capture.slice(0, 14), '● Hello! How can I help?'])).toBe(false)
+    expect(tokenRefused(['● API Error: 500 Internal server error'])).toBe(false)
+    expect(tokenRefused(['● The log said: Please run /login · API Error: 401'])).toBe(false)
+    expect(tokenRefused(['  Please run /login · API Error: 401 (in a tool result)'])).toBe(false)
+    // a model's own answer starting with the error's words is not Claude Code's row (Fable)
+    expect(tokenRefused(['● API Error: 401 {"type":"error"}'])).toBe(false)
+  })
+})
+
+describe('Claude Code signed out at its input box (onboarding done, no credentials)', () => {
+  const fixture = (name: string) =>
+    parseCapture(
+      readFileSync(
+        new URL(`../../../desktop/Tests/Fixtures/real-first-start-2.1.322/${name}.txt`, import.meta.url),
+        'utf8',
+      ),
+    )
+  it('the real capture: "Not logged in · Run /login" just above the box', () => {
+    expect(notLoggedIn(fixture('not-logged-in'))).toBe(true)
+  })
+  it('the ready box, a quote of the words in a reply, and the 401 capture are not it', () => {
+    expect(notLoggedIn(fixture('ready-auto-notice'))).toBe(false)
+    expect(notLoggedIn(fixture('token-refused-401'))).toBe(false)
+    const quoted = [...fixture('ready-auto-notice')]
+    const at = quoted.findIndex((r) => r.startsWith('▎ https://'))
+    quoted.splice(at, 0, '● It said: Not logged in · Run /login')
+    expect(notLoggedIn(quoted)).toBe(false)
+  })
+  it('the status row only as Claude Code draws it: right-aligned, with the box at the bottom (Fable)', () => {
+    const r = fixture('not-logged-in')
+    // the same words at the start of a row (a quote, a reply) are not the status row
+    expect(
+      notLoggedIn(r.map((x) => (x.trim().endsWith('Not logged in · Run /login') ? 'Not logged in · Run /login' : x))),
+    ).toBe(false)
+    // a box with a page of text under it is a quoted one, not the live box at the bottom
+    expect(notLoggedIn([...r, 'one', 'two', 'three', 'four', 'five'])).toBe(false)
   })
 })

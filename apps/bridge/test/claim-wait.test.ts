@@ -415,6 +415,8 @@ describe('the phone is not silent while a message waits for a session that is al
         await gotOffer(hh, clock)
         expect(hh.notes).toHaveLength(0) // the owner decides; Main is not given it
         expect(offerText(hh)[0]).toContain(why)
+        const fix = 'Restarting it usually fixes this and keeps the conversation.' // only when the screen is the cause (#2429)
+        expect(offerText(hh)[0]?.includes(fix)).toBe(reason === 'refused')
         await waitStatus(hh, clock, (f) => f?.state === 'idle', 'idle')
         expect(systemRows(hh).some((x) => x.includes('probably gone to the main session'))).toBe(false)
       },

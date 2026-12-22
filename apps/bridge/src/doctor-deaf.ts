@@ -12,6 +12,6 @@ export function deafThreadChecks(home: string, nowMs: number = Date.now()): Chec
     .map((d) => ({
       level: 'warn' as const,
       name: `thread ${d.thread}`,
-      detail: `Talos can't type into this thread's session: ${d.minutes} min, ${d.refusals_1h} refused ${d.refusals_1h === 1 ? 'key' : 'keys'} in the last hour. If it stays that way, its messages wait and you are asked whether Main should take them (scheduled runs go to Main). Look at what its screen shows.`,
+      detail: `Talos can't type into this thread's session: ${d.minutes} min, ${d.refusals_1h} refused ${d.refusals_1h === 1 ? 'key' : 'keys'} in the last hour. If it stays that way, its messages wait and you are asked whether Main should take them (scheduled runs go to Main). Restarting it usually fixes this and keeps the conversation. Restart is in the thread's settings in the app, under "Its own agent".`,
     }))
 }

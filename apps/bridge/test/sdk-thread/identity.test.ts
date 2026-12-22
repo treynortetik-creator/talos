@@ -9,10 +9,15 @@ import { join } from 'node:path'
 import type { WorkerThread } from '@talos-app/protocol'
 import { FAKE_THREAD, fakeSdkQuery, t } from '@talos-app/testkit'
 import { pgidOf } from '../../src/hub/server.ts'
+import { agentRoot } from '../../src/nyx-agents/hub.ts'
 import { activeFleetMode } from '../../src/peer/fleet-session.ts'
+import { processStartTime } from '../../src/proc-identity.ts'
+import { writeMainLive } from '../../src/sdk-thread/main-ask-proof.ts'
 import type { SdkQueryFn } from '../../src/sdk-thread/port.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { fileSdkStore, sdkWorkersPath } from '../../src/sdk-thread/store.ts'
+import { SUPERVISOR_FILES } from '../../src/supervisor/lock.ts'
+import { WorkersReader } from '../../src/worker/files.ts'
 import { writeProjectCheck } from '../../src/worker/project-settings.ts'
 import { newNonce, writeNonce } from '../../src/worker-lifecycle/index.ts'
 import { type Harness, sleep, startHarness, waitFor } from '../helpers.ts'
@@ -62,13 +67,13 @@ async function hub() {
 }
 
 /** workers.json the way the supervisor writes it: a head only (the SDK entries are in sdk-workers.json). */
-function writeHead(home: string, opts: { stale?: boolean } = {}) {
+function writeHead(home: string, opts: { stale?: boolean; pid?: number } = {}) {
   const at = new Date(opts.stale ? Date.now() - 60_000 : Date.now()).toISOString()
   writeFileSync(
     join(home, 'workers.json'),
     JSON.stringify({
       v: 1,
-      supervisor: { pid: process.pid, heartbeat_at: at, workers_supported: true, reads_control: true },
+      supervisor: { pid: opts.pid ?? process.pid, heartbeat_at: at, workers_supported: true, reads_control: true },
       threads: {},
     }),
   )
@@ -251,5 +256,87 @@ describe('the hub admits a stored SDK entry', () => {
     if (!server) throw new Error('expected a live hub')
     expect(server['proveAsker'](proof, 'permission request', s.member)).toBe('not_owner')
     await runner.stop('trip')
+  })
+})
+
+// On the Mac workers.json names the app, while the helper (`supervise`) holds supervisor.lock and is the parent of the SDK agents. Here
+// this process is the helper and a `sleep` is the app.
+describe('an SDK agent whose parent is the live supervisor.lock holder, not the pid in workers.json', () => {
+  const other = () => {
+    const pid = Bun.spawn(['sleep', '300'], { detached: true }).pid
+    started.push(pid)
+    return pid
+  }
+  const lock = (home: string, pid: number, start = processStartTime(pid)) =>
+    writeFileSync(join(home, SUPERVISOR_FILES.lock), JSON.stringify({ pid, start }))
+  const rootOf = (hh: Harness, id: string) =>
+    agentRoot({ ctx: hh.bridge.ctx, workers: new WorkersReader(hh.home), mainPids: () => [] }, id)
+
+  async function agent() {
+    const hh = await hub()
+    const app = other()
+    writeHead(hh.home, { pid: app })
+    const { runner, spawned, sdk } = runnerFor(hh.home, ['trip'])
+    await runner.notify('trip')
+    sdk.last().say({ type: 'system', subtype: 'init', permissionMode: 'plan' })
+    await waitFor(() => stored(hh.home, 'trip').sdk_reported_mode === 'plan')
+    return { hh, app, runner, child: spawned.get('trip')?.proc.pid as number }
+  }
+
+  for (const stale of [false, true])
+    it(`has a Nyx root and a fleet mode, with a ${stale ? 'stale' : 'fresh'} workers.json`, async () => {
+      const { hh, app, runner, child } = await agent()
+      writeHead(hh.home, { pid: app, stale })
+      lock(hh.home, process.pid)
+      expect({ root: rootOf(hh, 'trip'), mode: await activeFleetMode(hh.bridge.ctx, 'trip') }).toEqual({
+        root: child,
+        mode: 'plan',
+      })
+      await runner.stop('trip')
+      expect(rootOf(hh, 'trip')).toBeUndefined()
+      expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBeUndefined()
+    })
+
+  it('is refused with no lock, a dead holder’s lock, or a holder that is not its parent', async () => {
+    const { hh, app, runner } = await agent()
+    const refused = async () => {
+      expect(rootOf(hh, 'trip')).toBeUndefined()
+      expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBeUndefined()
+    }
+    await refused()
+    lock(hh.home, process.pid, 'another-start')
+    await refused()
+    lock(hh.home, app)
+    await refused()
+    await runner.stop('trip')
+  })
+
+  it('keeps the root and the mode when workers.json names the parent and another process holds the lock', async () => {
+    const { hh, app, runner, child } = await agent()
+    writeHead(hh.home)
+    lock(hh.home, app)
+    expect(rootOf(hh, 'trip')).toBe(child)
+    expect(await activeFleetMode(hh.bridge.ctx, 'trip')).toBe('plan')
+    await runner.stop('trip')
+  })
+
+  it('Main on the SDK has a fleet mode under the lock holder, and none under any other process', async () => {
+    const hh = await hub()
+    const app = other()
+    writeHead(hh.home, { pid: app })
+    const child = other()
+    writeMainLive(hh.home, {
+      v: 1,
+      nonce: 'n'.repeat(16),
+      child,
+      start: processStartTime(child) as string,
+      reportedMode: 'plan',
+    })
+    const ctx = { ...hh.bridge.ctx, env: { ...hh.bridge.ctx.env, mainSdk: true } } as typeof hh.bridge.ctx
+    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
+    lock(hh.home, app)
+    expect(await activeFleetMode(ctx, undefined)).toBeUndefined()
+    lock(hh.home, process.pid)
+    expect(await activeFleetMode(ctx, undefined)).toBe('plan')
   })
 })

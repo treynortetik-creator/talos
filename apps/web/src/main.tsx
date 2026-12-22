@@ -33,12 +33,12 @@ applyTheme()
 
 // CC-C3: `?fake_mod=offline|absent` starts the fake Claude Code session without a live mod (screenshots, e2e).
 // Agents panel: `?fake_agents=demo|empty` makes the fake mod send a scripted roster or an empty snapshot.
-// `?fake_host=windows|linux|none` plays an agent on that computer (a Mac by default): the app's words follow it.
+// `?fake_host=none` plays an older bridge that names no computer (a Mac by default): the app's words follow it.
 // `?fake_voice=pieces` gives the fake Mac a voice that reads a message in pieces (read aloud, lib/fakeV2.ts createFakeSpeak).
 function fakeMod(): {
   mod?: 'offline' | 'absent'
   agents?: 'demo' | 'empty'
-  host?: 'windows' | 'linux' | 'none'
+  host?: 'none'
   macOffline?: boolean
   ready?: boolean
   voice?: 'pieces'
@@ -50,7 +50,7 @@ function fakeMod(): {
   return {
     ...(m === 'offline' || m === 'absent' ? { mod: m } : {}),
     ...(a === 'demo' || a === 'empty' ? { agents: a } : {}),
-    ...(h === 'windows' || h === 'linux' || h === 'none' ? { host: h } : {}),
+    ...(h === 'none' ? { host: h } : {}),
     ...(q.get('fake_offline') === '1' ? { macOffline: true } : {}),
     ...(q.get('fake_ready') === '1' ? { ready: true } : {}),
     ...(q.get('fake_voice') === 'pieces' ? { voice: 'pieces' as const } : {}),

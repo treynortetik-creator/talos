@@ -65,7 +65,7 @@ export function UpdateReady({
   const holds = useStore(reloadHolds, (s) => s.holds)
   const server = useSession((s) => s.me?.version)
   const held = useComposerStore(
-    (s) => has(s.chips) || has(s.sendFailure) || has(s.replyTo) || has(s.dropped) || has(s.prefill),
+    (s) => has(s.chips) || has(s.picks) || has(s.sendFailure) || has(s.replyTo) || has(s.dropped) || has(s.prefill),
   )
   // Work in flight (lib/reloadHold.ts): a send or Run being signed or written to this socket and not yet acked, a card answer
   // waiting. A reload now would drop what the page knows about it (the Run's "Sent" line). Rows that only sit in the device's

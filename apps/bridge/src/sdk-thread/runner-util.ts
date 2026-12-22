@@ -72,6 +72,19 @@ export function takeHandoffFor(
   return h
 }
 
+/**
+ * A fresh start's first step, whole or not at all: the conversation (what the pane engine left too) is set aside in the file, before the
+ * start is tried and whatever that comes to. False: it could not be written, and the conversation is kept.
+ */
+export function setAside(rec: Rec, port: SdkThreadPort['handoff'], save: () => boolean): boolean {
+  if (takeHandoffFor(rec, port, save) === 'unwritable') return false
+  const entry = rec.entry
+  rec.entry = withSessionId(entry, null)
+  if (save()) return true
+  rec.entry = entry
+  return false
+}
+
 /** What the store keeps of a session record. */
 export function storedOf(rec: Rec): StoredSdk {
   return {
@@ -119,6 +132,17 @@ export function startedEntry(
   }
 }
 
+/** Why a start is held, as the audit names it (the host's gate has its own words, host-gate.ts); control-notice.ts says it to the owner. */
+export const HOLD = {
+  cap: 'cap',
+  pane: 'the pane engine still holds this thread',
+  login: 'no login environment',
+  child: 'an earlier session is still running',
+  handoff: 'the session handoff could not be recorded',
+  registry: 'the sessions file cannot be read',
+  turn: 'its session is in a turn',
+} as const
+
 /** What a message for a thread came to. */
 export type NotifyResult =
   | 'delivered' // the session is up: the pointer is in (or owed after the turn that is running)
@@ -127,6 +151,13 @@ export type NotifyResult =
   | 'not_sdk' // this thread is not an SDK thread: nothing was started
   | 'unavailable' // the session is going down right now
   | 'failed' // the start was refused or failed
+  | 'kept' // a fresh start that could not set the old conversation aside: nothing was started
+
+/** A fresh start that is not made, and why. */
+export function keptFor(rec: Rec, why: string): NotifyResult {
+  rec.holdWhy = why
+  return 'kept'
+}
 
 /** The lifecycle event for a child that exited, from the stream's end `err`. */
 export function exitedEvent(rec: Rec, at: string, pid: number, err: unknown, asked: WorkerAsked | null): WorkerEvent {

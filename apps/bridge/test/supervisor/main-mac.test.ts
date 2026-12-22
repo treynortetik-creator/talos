@@ -751,7 +751,6 @@ function appWorld() {
     w.home,
     w.userHome,
     (e) => w.audit.push(e),
-    (env) => env,
     async () => agents.list,
   )
   const paneFile = (o: Record<string, unknown> = {}, where = app) =>
@@ -1361,23 +1360,6 @@ it('releases the SDK launch claim when the pane refuses the start', async () => 
   expect(existsSync(join(w.home, MAIN_LIVE_FILE))).toBe(false)
 })
 
-it('a fresh token restarts signed-out SDK Main with no pane host', async () => {
-  const w = world('sdk')
-  const signedOut = fakeSdkQuery({ account: null })
-  const main = new MainRuntime(w.home, w.deps, signedOut.queryFn, undefined, { paneGone: async () => true })
-  await main.attachOrStart(true)
-  expect(main.signedOut()).toBe(true)
-  const wiring = firstStartWiring(w.home, () => {}, {
-    statusPath: join(w.home, 'status-of-main.json'),
-    writePrivate: (p, t) => writeFileSync(p, t),
-  })
-  const restart = wiring.tokenRestart(main, join(w.home, 'stopped'))
-  writeFileSync(join(w.home, 'claude-oauth-token'), 'test-token'.repeat(4), { mode: 0o600 })
-  await restart.tick()
-  await restart.tick()
-  expect(signedOut.children).toHaveLength(2)
-})
-
 // ---- the supervisor's own bridge is not the app's pane ------------------------------------------------------------------------
 
 it('real signals: a bridge.pid naming a pid the caller owns does not hold the pane; a foreign pid still does', async () => {
@@ -1484,7 +1466,6 @@ it('#1436 wiring: the notice goes through the owner’s channel once, not after 
       w.home,
       w.userHome,
       () => {},
-      (e) => e,
       async () => null,
       (e) => said.push(e.kind === 'sdk_line' ? e.text : '?'),
       {

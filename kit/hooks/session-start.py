@@ -277,7 +277,7 @@ COMMIT_NUDGE_EVERY_DAYS = 7      # after asking, stay quiet this long
 GIT_TIMEOUT_SEC         = 3      # a hung git must never hang session start
 
 
-def read_text(path, limit=None):
+def read_text(path):
     """Read a file, or return '' for any reason at all. Never raises."""
     try:
         # 🔴 2026-08-26 adversarial review: isfile() FOLLOWS symlinks, so a symlinked
@@ -288,9 +288,6 @@ def read_text(path, limit=None):
         data = C.read_contained(path)
         if not data:
             return ""
-        if limit and len(data) > limit:
-            # keep the END of state files -- the newest lines matter most
-            data = "...(truncated)...\n" + data[-limit:]
         return data.strip()
     except Exception:
         return ""
@@ -435,9 +432,13 @@ def state_size_warning():
 
 
 def first_handoff():
+    # The first handoff with something in it, help text stripped. Over MAX_HANDOFF_CHARS its START is kept, notice on top (#2195).
     for path in HANDOFF_FILES:
-        text = read_text(path, MAX_HANDOFF_CHARS)
+        text = strip_teaching(read_text(path))
         if text:
+            if len(text) > MAX_HANDOFF_CHARS:
+                rel = os.path.relpath(path, PROJECT_DIR).replace(os.sep, "/")
+                text = "_(handoff too long to show whole, its end is left out -- read %s in full)_\n%s" % (rel, text[:MAX_HANDOFF_CHARS])
             return os.path.basename(path), text
     return "", ""
 
@@ -765,7 +766,6 @@ def collect_blocks(source="", session_id=""):
             blocks.append((6, f"--- DAILY LOG ({label}) ---\n{as_data(log_tail)}"))
 
         name, handoff = first_handoff()
-        handoff = strip_teaching(handoff) if handoff else handoff
         if handoff:
             blocks.append((3, f"--- HANDOFF ({name}) ---\n{as_data(handoff)}"))
 

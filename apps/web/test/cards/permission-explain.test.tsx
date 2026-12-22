@@ -3,6 +3,7 @@
 // EXTRA sentence, never instead of the call: the start of the call and its "Ends with:" line are always on the card's face, with
 // Allow, never inside a closed disclosure (jsdom does not hide a closed <details>, so each test looks at the element's ancestors).
 // Allow does not wait for the explanation. Only the whole body is behind Details.
+
 import {
   composePermissionCard,
   EXPLAIN_FAILED_TEXT,
@@ -13,6 +14,7 @@ import {
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
@@ -84,7 +86,7 @@ describe('waiting for the explanation', () => {
     const c = withExplain({ status: 'pending' })
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Allow' })))
     await waitFor(() =>
       expect(client.sent.some((f) => f.type === 'card.resolve' && f.action === 'primary' && f.card_id === c.id)).toBe(
         true,
@@ -96,7 +98,7 @@ describe('waiting for the explanation', () => {
     const c = withExplain({ status: 'pending' })
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Deny' })))
     // the resolve is signed before it is sent, so it lands a moment after the click
     await waitFor(() => expect(client.sent.some((f) => f.type === 'card.resolve')).toBe(true))
   })
@@ -164,7 +166,7 @@ describe('a mismatch', () => {
 
   it('Allow anyway is one tap on the face; Details opens the whole call with Allow anyway there too', async () => {
     show(withExplain(MISMATCH))
-    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
     const sheet = screen.getByTestId('approval-sheet')
     expect(within(sheet).getByTestId('permission-explain-chip').textContent).toBe("Deletes · Doesn't match")
     expect(within(sheet).getByTestId('permission-call').textContent).toContain(CMD)
@@ -177,7 +179,7 @@ describe('a mismatch', () => {
     const c = withExplain(MISMATCH)
     const client = setup({ cards: [c] })
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Deny' })))
     // the resolve is signed before it is sent, so it lands a moment after the click
     await waitFor(() =>
       expect(client.sent.at(-1)).toMatchObject({ type: 'card.resolve', action: 'kill', card_id: c.id }),
@@ -198,7 +200,7 @@ describe('a failed explainer', () => {
 describe('the sheet shows the explanation too', () => {
   it('a normal explanation sits above the call in the sheet', async () => {
     show(withExplain(READY))
-    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
     const sheet = screen.getByTestId('approval-sheet')
     expect(within(sheet).getByTestId('permission-explain-chip').textContent).toBe('Changes files')
     expect(within(sheet).getByRole('button', { name: /^Allow/ }).textContent).not.toContain('anyway')

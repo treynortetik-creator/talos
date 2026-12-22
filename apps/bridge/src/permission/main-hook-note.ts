@@ -3,12 +3,12 @@
 // the hook reports about itself alone. A thread session's hook (it has a thread) never counts. The session record is kept only while the
 // mod is not live (the mod names Main's session itself). A prompt the relay declined stays at Main's terminal, so the step is held.
 // When Main runs on the SDK (the bridge's own launch says so) there is no pane to prove it by: the claude must then also be the child the
-// supervisor's SDK host recorded (its live record), still under the supervisor that workers.json records. Anything else is refused. A bridge that is not Main-on-SDK keeps the rule above.
+// supervisor's SDK host recorded (its live record), still under the supervisor (the one workers.json records, or the live holder of supervisor.lock). Anything else is refused. A bridge that is not Main-on-SDK keeps the rule above.
 import type { BridgeContext } from '../context.ts'
 import { noteMainDeclined, noteMainSession } from '../router/main-stop-wiring.ts'
 import { readMainLive } from '../sdk-thread/main-ask-proof.ts'
 import { ppidViaPs } from './always-tools.ts'
-import { childUnderSupervisor, recordedSupervisor } from './main-sdk-proof.ts'
+import { childUnderSupervisor, supervisorPids } from './main-sdk-proof.ts'
 import type { HookDecision, HookRequest } from './relay-types.ts'
 
 /** `none` answers that do NOT leave a prompt waiting at Main's terminal: the hook left, the prompt ended, or the relay card answers it. */
@@ -36,8 +36,9 @@ function sdkChildProved(
 ): boolean {
   const live = readMainLive(ctx.paths.home)
   if (!live) return false
-  const supervisor = recordedSupervisor(ctx.paths.home, ctx.clock.now())
-  return supervisor !== undefined && childUnderSupervisor(claude, live.child, supervisor, ppidOf, alive)
+  return supervisorPids(ctx.paths.home, ctx.clock.now()).some((s) =>
+    childUnderSupervisor(claude, live.child, s, ppidOf, alive),
+  )
 }
 
 /** Never throws. `seams.alive` is a test seam for the liveness of a pid. */

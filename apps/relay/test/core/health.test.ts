@@ -120,9 +120,11 @@ describe('V2.3 bridge rule', () => {
     await vi.waitFor(() => expect(bodies(r)).toHaveLength(1), { timeout: t(10_000) })
     expect(bodies(r)[0]).toContain('Mac session stopped')
     expect(r.transport.sent[0]?.payload.notification.navigate).toBe('/settings/health')
-    // back: one mac_back
+    // back: one mac_back, once the connection has lasted two minutes
     const b2 = await connectBridge()
-    await advance(clock, 30_000)
+    await advance(clock, 100_000)
+    expect(bodies(r)).toHaveLength(1)
+    await advance(clock, 50_000)
     await waitFor(() => bodies(r).length === 2, 3000, 'mac_back')
     expect(bodies(r)[1]).toContain('Mac is back')
     // 30 min later gone again: the min gap (120 min) holds it
@@ -148,7 +150,7 @@ describe('V2.3 bridge rule', () => {
     await waitFor(() => tried.length >= 1, 3000, 'the refused session_stopped')
     await connectBridge()
     await waitFor(() => r.relay.services.bus.bridgeOnline(), 3000, 'the bridge back')
-    await advance(clock, 30_000)
+    await advance(clock, 180_000)
     await sleep(200) // timing-ok: negative window: no "back" is sent after a refused "stopped"
     expect(tried.some((b) => b.includes('Mac is back'))).toBe(false)
   })

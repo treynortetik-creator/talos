@@ -600,6 +600,11 @@ export const Card = z.object({
   asked_why: z.literal('your_rule').optional().catch(undefined),
   related_event_id: z.string().optional(),
   supersedes: CardId.optional(),
+  /**
+   * Why the bridge or relay ended the card as `expired` (from `card.update`'s `reason`): a short code or a plain sentence.
+   * Beside the card, not in its binding. The app words the codes it knows and shows nothing for one it does not.
+   */
+  reason: z.string().max(80).optional().catch(undefined),
   created_at: IsoTs,
   expires_at: IsoTs,
   /**
@@ -771,6 +776,11 @@ export const Presence = z.object({
    * an older relay.
    */
   superseded: z.boolean().optional(),
+  /**
+   * The bridge is offline but the Mac's background helper is answering, so the Mac is on and `agent.recover` restart can still
+   * reach it (helper-restart.ts). Only ever present as true with `bridge_online` false; absent from an older relay.
+   */
+  restart_helper: z.boolean().optional(),
 })
 
 /** ECDSA P-256 public key as a JWK (device keys). */

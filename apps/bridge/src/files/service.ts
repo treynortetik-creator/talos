@@ -44,7 +44,7 @@ import {
 } from '@talos-app/protocol'
 import { foldPath } from '../folders/service.ts'
 import { LEAD_MARKER } from '../lead/init.ts'
-import { openResolvedNoFollow, readRegularFile } from '../safe-open.ts'
+import { openLooked, openResolvedNoFollow, readRegularFile } from '../safe-open.ts'
 import { ReadError } from '../v2-seams.ts'
 
 export type FilesDeps = {
@@ -454,9 +454,10 @@ export class FilesService {
       const { real } = await this.resolve(root, f.path)
       if (stop.now) this.refuse()
       let fd: number
+      let oneName: boolean
       try {
         // no link followed in any part of the path, and a named pipe never blocks
-        fd = openResolvedNoFollow(real, constants.O_NONBLOCK)
+        ;({ fd, oneName } = openLooked(real, () => openResolvedNoFollow(real, constants.O_NONBLOCK)))
       } catch {
         return this.refuse()
       }
@@ -471,6 +472,8 @@ export class FilesService {
         if (!st.isFile()) this.refuse()
         // a second name for the same file (a hard link) passes every path check: to a file outside, or to .env inside
         if (st.nlink !== 1) this.refuse()
+        // and one that was taken away again after the open: the name was looked at before it (safe-open.ts)
+        if (!oneName) this.refuse()
         const base = { thread_id: f.thread_id, path: f.path, size: st.size, mtime: st.mtime.toISOString() }
         const ext = extname(real).toLowerCase()
         if (OFFICE_EXT.has(ext)) return { ...base, kind: 'binary', truncated: false, message: FILES_WORDING.office }

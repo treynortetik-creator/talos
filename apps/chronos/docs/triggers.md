@@ -49,7 +49,7 @@ Deleting a job removes its state, so a new job under the same id starts with a f
 |---|---|---|---|
 | `file` | a new or modified file in a folder that has stopped changing for 30 s (`{"path": "~/Downloads", "glob": "*.pdf"}`) | nothing | the folder cannot be read: the trigger records the error |
 | `gmail` | a message matching a Gmail search that Chronos has not seen (`{"query": "from:billing", "body": false}`) | an **adapter command** in `gmail_command` (below) | "no Gmail adapter is configured" |
-| `github` | a new pull request, issue or release (`{"repo": "owner/name", "event": "pr"}`) | the [`gh`](https://cli.github.com) CLI, logged in (`gh auth login`) | "the gh command line tool was not found" |
+| `github` | a new pull request, a new issue, or a release when it is published, not while it is a draft (`{"repo": "owner/name", "event": "pr"}`) | the [`gh`](https://cli.github.com) CLI, logged in (`gh auth login`) | "the gh command line tool was not found" |
 | `webhook` | `POST /hook/<job id>` with the job's secret | nothing | n/a |
 
 A trigger that cannot run does **not** break anything: it records `last_error` (shown on the Triggers tab,
@@ -60,6 +60,10 @@ and by **Test**), the tick carries on, and every other trigger and job keeps wor
 
 Only the file name, path, size and modification time reach the run, never its contents. The run may open
 the file itself if its tool list allows `Read`.
+
+A file that leaves the folder stays remembered, so an unplugged disk or a sync app that empties and refills the folder does not
+start the job again for old files. One trigger remembers at most 5,000 files, counting the ones in the folder now. Past that, the
+files gone longest are forgotten first, so moving thousands of files out and back can still start the job for some of them.
 
 ### gmail
 
@@ -92,6 +96,10 @@ reaches the run; leave it off unless the job needs the message text.
 
 Polled with `gh api repos/<repo>/pulls | issues | releases`. It uses whatever account `gh` is logged in as.
 Set `gh_bin` in `config.json` if `gh` is not on the PATH that launchd gives Chronos.
+
+Each check offers the newest 10 items at most. GitHub lists pull requests together with issues; an `issue` trigger skips them and reads
+on past them to where its last good check began (up to 500 rows), so a batch of bot pull requests does not hide a new issue.
+While `event_rate_per_hour` holds an issue back, each check reads back to it (within the same 500 rows), so newer rows do not hide it either.
 
 ### webhook
 

@@ -927,6 +927,8 @@ it('accepts restart_main through the supervisor actor while using the SDK', asyn
     loginEnv: { current: () => ({}) },
     extras: () => undefined,
     pinnedKey: () => undefined,
+    closeBridge: async () => {},
+    reviveBridge: async () => {},
   })
   writeFileSync(
     join(w.home, 'agent-request.json'),
@@ -2962,25 +2964,6 @@ it('a claude_path that no longer exists stops Main with one stopped line (what t
   expect(w.sdk.children).toHaveLength(0)
 })
 
-it('retries signed-out SDK Main once with a new tray token when there is no pane', async () => {
-  const w = world(false)
-  const wiring = firstStartWiring(w.home, w.deps.audit, {
-    statusPath: join(w.home, 'status'),
-    writePrivate: () => {},
-  })
-  w.deps.loginEnv = () => wiring.withToken({ HOME: w.home, TALOS_APP_HOME: w.home })
-  w.deps.host.clientActivities = async () => null
-  const main = new MainRuntime(w.home, w.deps, w.sdk.queryFn)
-  const restart = wiring.tokenRestart(main, join(w.home, 'stopped'))
-  await main.start()
-  expect(main.signedOut()).toBe(true)
-  const token = 'example-tray-credential'
-  writeFileSync(join(w.home, 'claude-oauth-token'), token, { mode: 0o600 })
-  for (let i = 0; i < 4; i++) await restart.tick()
-  expect(w.sdk.children.length).toBe(2)
-  expect(w.sdk.last().options.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: token })
-})
-
 it.each(['halt', 'replacement'] as const)('rejects the previous SDK spawn callback after %s', async (end) => {
   const w = world()
   let spawnChild!: () => unknown
@@ -3881,6 +3864,74 @@ it('refreshes the shared list when the SDK pushes a new one (commands_changed)',
   await w.host.stop({ quiet: true })
 })
 
+/** Ends Main's child and starts the next one, whose own command fetch goes as `fetch` says. */
+const restartWithFetch = async (w: ReturnType<typeof world>, fetch: () => Promise<never>) => {
+  const old = w.sdk.last()
+  w.sdkOpts.commands = undefined // the next child's start brings no list either: it has to be asked
+  const query = w.host['queryFn']
+  Object.assign(w.host, {
+    queryFn: (args: Parameters<typeof query>[0]) => Object.assign(query(args), { supportedCommands: fetch }),
+  })
+  old.exit(1)
+  for (let i = 0; i < 50 && w.host.status().phase !== 'waiting_to_restart'; i++) await flush()
+  await w.advance(60)
+  for (let i = 0; i < 50 && w.host.status().phase !== 'running'; i++) await flush()
+  expect(w.sdk.last()).not.toBe(old)
+  expect(w.host.status().phase).toBe('running')
+}
+const turn = async (w: ReturnType<typeof world>) => {
+  const say = (m: unknown) => w.sdk.last().say(m as never)
+  say({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [] } })
+  say({ type: 'result', subtype: 'success', session_id: w.id })
+  await flush()
+}
+
+it('a restarted Main never shares the list of the child before it while its own is still being fetched (#2030)', async () => {
+  const w = world(true, { commands: [{ name: 'gone-now' }] })
+  await w.host.attachOrStart(true)
+  expect(await listed(w, 'gone-now')).toBe(true)
+  await restartWithFetch(w, () => new Promise<never>(() => {}))
+  expect(listedNames(w)).not.toContain('gone-now')
+  await turn(w)
+  expect(listedNames(w)).not.toContain('gone-now')
+  await w.host.stop({ quiet: true })
+})
+
+it('a restarted Main whose command fetch fails shares the built-in commands in place of the old list, on every turn (#2030)', async () => {
+  const w = world(true, { commands: [{ name: 'gone-now' }] })
+  await w.host.attachOrStart(true)
+  expect(await listed(w, 'gone-now')).toBe(true)
+  await restartWithFetch(w, () => {
+    throw new Error('the session is closed')
+  })
+  expect(w.audit).toContain('main_commands_share_failed')
+  // the relay and the phone keep the last list they were sent, so saying nothing would leave the old one in the picker
+  expect(listedNames(w)).toContain('compact')
+  expect(listedNames(w)).not.toContain('gone-now')
+  await turn(w)
+  expect(listedNames(w)).toContain('compact')
+  expect(listedNames(w)).not.toContain('gone-now')
+  await w.host.stop({ quiet: true })
+})
+
+it('a failed fetch later in the same run keeps the list this child already shared (#2030)', async () => {
+  const w = world(true, { commands: [{ name: 'mine-this' }] })
+  await w.host.attachOrStart(true)
+  expect(await listed(w, 'mine-this')).toBe(true)
+  Object.assign(w.sdk.last(), {
+    supportedCommands: () => {
+      throw new Error('no')
+    },
+  })
+  w.sdk.last().init()
+  await flush()
+  expect(w.audit).toContain('main_commands_share_failed')
+  expect(listedNames(w)).toContain('mine-this')
+  await turn(w)
+  expect(listedNames(w)).toContain('mine-this')
+  await w.host.stop({ quiet: true })
+})
+
 it('keeps the shared list valid for the bridge once a turn has started and ended (#1772)', async () => {
   const w = world(true, { commands: [{ name: 'mine-this' }] })
   await w.host.attachOrStart(true)
@@ -4089,6 +4140,18 @@ it('a bare /model on Main with nothing saved names the model the CLI runs, and a
   expect(after.text).toContain('the default')
   expect(after.text).not.toContain('claude-opus-5-5')
   expect(after.text).toContain('last used')
+  await w.host.stop({ quiet: true })
+})
+
+it('a start whose model is not text leaves no made-up model name for /model to show (#2046)', async () => {
+  const w = world(true)
+  w.cfg.args = ['--dangerously-load-development-channels', 'server:talos-app']
+  w.save()
+  await w.host.attachOrStart(true)
+  w.sdk.last().say({ type: 'system', subtype: 'init', model: { id: 'claude-opus-5-5' } } as never)
+  const bare = await mainCommand(w, '/model')
+  expect(bare.text).toContain('the default')
+  expect(bare.text).not.toContain('object')
   await w.host.stop({ quiet: true })
 })
 
@@ -4573,6 +4636,67 @@ it('Main: a session cut between its sign-in line and its result leaves no mark f
   })
   await flush()
   expect(events.filter((e) => e.text?.includes('stopped'))).toHaveLength(1)
+  await w.host.stop()
+})
+
+it('Main: a background task result does not clear the usage limit of the turn it lands in (#2046)', async () => {
+  const w = world()
+  const events: unknown[] = []
+  w.deps.tell = (e) => events.push(e)
+  await w.host.start()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  expect(w.host.turnIdle()).toBe(false) // the owner's turn is in flight
+  const background = { type: 'result', subtype: 'success', is_error: false, origin: { kind: 'task-notification' } }
+  w.sdk.last().say(rejected(Math.floor(w.deps.wallMs() / 1000) + 4 * 3600))
+  w.sdk.last().say({ ...background, uuid: 'background-1', result: 'A background task finished.' })
+  w.sdk.last().say({ ...background, uuid: 'background-2', result: 'Another one finished.' })
+  await flush()
+  expect(sdkLines(events)).toEqual([])
+  w.sdk.last().say(rate429)
+  await flush()
+  const [line, ...more] = sdkLines(events)
+  expect(more).toEqual([])
+  expect(line).toContain('5-hour limit is reached')
+  expect(line).not.toContain('in a minute')
+  // the turn's own result still ends the mark
+  w.sdk.last().say(rate429)
+  await flush()
+  expect(sdkLines(events)[1]).toContain('in a minute')
+  await w.host.stop()
+})
+
+it("Main: a background task's failed result or a subagent's tool result in an outage does not bring the notice again (#2046)", async () => {
+  const w = world()
+  const events: Array<{ kind: string; text?: string }> = []
+  w.deps.tell = (e) => events.push(e as never)
+  await w.host.start()
+  raiseMainWake(w.home)
+  await w.host.tick()
+  await flush()
+  const t0 = w.deps.now()
+  const notices = () => events.filter((e) => e.text?.includes("Can't reach Claude")).length
+  const between = [
+    { type: 'result', subtype: 'success', is_error: true, origin: { kind: 'task-notification' }, uuid: 'background-1' },
+    {
+      type: 'user',
+      parent_tool_use_id: 'toolu_1',
+      message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_2', content: 'ok' }] },
+    },
+  ]
+  w.sdk.last().say(retry(null))
+  await flush()
+  for (const [i, msg] of between.entries()) {
+    w.advanceTo(t0 + 100 * i + 61)
+    await w.host.tick()
+    w.sdk.last().say(msg as never)
+    w.sdk.last().say(retry(null, i + 2))
+    await flush()
+  }
+  w.advanceTo(t0 + 400)
+  await w.host.tick()
+  expect(notices()).toBe(1)
   await w.host.stop()
 })
 

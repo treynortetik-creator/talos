@@ -14,6 +14,7 @@ import {
   newUlid,
   type PendingWakeT,
   ScheduleChange,
+  type ScheduleT,
   toChronosChange,
   visibleMetaText,
   WAKE_FIRES_PER_DAY,
@@ -34,6 +35,7 @@ import { wakeNotification } from '../notify.ts'
 import type { ClosedAdapter } from '../schedules/closed-adapter.ts'
 import type { ScheduleService } from '../schedules/service.ts'
 import { fail, type ToolOut, yes } from '../schedules/service-shared.ts'
+import { wakeAsShown } from './shown.ts'
 import { OPEN_WAKE_STATES, WakeMeStore, type WakeRow } from './store.ts'
 import { afterRepeat, askedInstant, wallOf } from './time.ts'
 
@@ -49,6 +51,8 @@ export const WAKE_CATCHUP_MIN = 1440
 const LATE_AFTER_MS = WAKE_CATCHUP_MIN * MIN + 3 * MIN
 /** A row left in `creating` this long (a crash mid-set) is settled against the scheduler. */
 const CREATING_STALE_MS = 5 * MIN
+/** A wake whose send just failed is left for the next runner tick: the sweep of the same tick does not try it again. */
+const RETRY_AFTER_MS = MIN / 2
 const ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789'
 
 function newWakeId(): string {
@@ -156,18 +160,15 @@ export class WakeMe {
         this.store.remove(id, ['creating'])
         return fail(`${written.error} Nothing was set.`)
       }
-      const at = written.at ?? ms
-      this.store.move(id, ['creating'], 'pending', now, at)
+      // the row keeps the instant asked for, whatever the scheduler makes of the job's wall time: the wake is sent by the row
+      this.store.move(id, ['creating'], 'pending', now)
       const warnings: string[] = []
       if (asked.note) warnings.push(asked.note)
-      const listed = afterRepeat(ms, zone)
-      if (listed !== undefined)
+      if (afterRepeat(ms, zone) !== undefined)
         warnings.push(
-          `the clocks go back in ${zone}; this wake is for the second time it is ${wallOf(ms, zone).slice(11)}. Schedules lists it at ${wallOf(listed, zone).slice(11)}, and it still fires on time.`,
+          `the clocks go back in ${zone}; this wake is for the second time it is ${wallOf(ms, zone).slice(11)}.`,
         )
-      if (written.at !== undefined && Math.abs(written.at - ms) >= MIN)
-        warnings.push(`the scheduler will fire it at ${this.when(written.at)}, not ${this.when(ms)}.`)
-      if (at - now > WAKE_WARN_DAYS * DAY)
+      if (ms - now > WAKE_WARN_DAYS * DAY)
         warnings.push(
           `that is more than ${WAKE_WARN_DAYS} days ahead. It is set; check the owner still wants you then, or cancel it.`,
         )
@@ -175,9 +176,9 @@ export class WakeMe {
         warnings.push(
           `this session now has ${before + 1} wakes pending (more than ${WAKE_WARN_PENDING}). It is set; cancel the ones you no longer need.`,
         )
-      const mins = Math.max(1, Math.round((at - now) / MIN))
+      const mins = Math.max(1, Math.round((ms - now) / MIN))
       const lines = [
-        `Set: wake ${id} at ${this.when(at)}, in about ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`}.`,
+        `Set: wake ${id} at ${this.when(ms)}, in about ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`}.`,
         'One-shot: it wakes this session (starting it if parked) with your note as a kind=wake line, then it is gone. You can stop working or be parked meanwhile.',
         `Cancel: wake_me with {"cancel":"${id}"}.`,
         ...warnings.map((w) => `Warning: ${w}`),
@@ -192,7 +193,7 @@ export class WakeMe {
     lane: WakeLane,
     ms: number,
     zone: string,
-  ): Promise<{ ok: true; at?: number } | { ok: false; error: string }> {
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
     const adapter = this.svc.adapter
     // a time in the second pass of a fall-back hour: the job gets the first time after it, and `sweep` sends the wake at `ms`
     const later = afterRepeat(ms, zone)
@@ -237,16 +238,7 @@ export class WakeMe {
     if (lane.kind === 'thread' && !this.svc.sidecar.setThread(id, lane.thread))
       this.svc.log('wake job thread not recorded', { job: id })
     this.svc.chronos()?.invalidate()
-    if (later !== undefined) return { ok: true }
-    let at: number | undefined
-    try {
-      const x = await adapter.detail(id, null)
-      const next = x?.detail.next_runs[0]
-      if (next) at = Date.parse(next)
-    } catch {
-      // the time asked for stands
-    }
-    return { ok: true, ...(at !== undefined && Number.isFinite(at) ? { at } : {}) }
+    return { ok: true }
   }
 
   // ---- cancel ----------------------------------------------------------------------------------------------------
@@ -302,9 +294,13 @@ export class WakeMe {
   /**
    * The runner found a wake job due (or the owner pressed Run now). Never offered as a `schedule_run`: a job in the wake range
    * that this bridge has no row for is not a wake it set, so it is not delivered at all, and it is deleted.
+   *
+   * The job is a wall time in the scheduler's zone, so after the Mac changes zone it can come due hours before the wake. On the
+   * clock a wake is held until the instant in its row; only the owner's own Run now sends one before that.
    */
   async onDue(
     id: string,
+    trigger: 'clock' | 'run_now' = 'run_now',
   ): Promise<{ ok: true; runId: string } | { ok: false; code: 'schedule_not_found' | 'schedule_invalid' }> {
     const row = this.store.get(id)
     if (!row) {
@@ -317,6 +313,7 @@ export class WakeMe {
       return { ok: false, code: 'schedule_not_found' }
     }
     if (row.state === 'creating') return { ok: false, code: 'schedule_invalid' }
+    if (trigger === 'clock' && this.svc.now() < row.at) return { ok: false, code: 'schedule_invalid' }
     return (await this.deliver(row, false))
       ? { ok: true, runId: `r_${newUlid()}` }
       : { ok: false, code: 'schedule_invalid' }
@@ -411,7 +408,8 @@ export class WakeMe {
    * Each runner tick, after the due jobs: settles what a crash or a missed window left. A row stuck in `creating` is kept when
    * its job exists, else dropped; one stuck in `firing` is sent again with the same message ID; a fired one has its job
    * deleted; one the scheduler missed (asleep past its window) is sent late; one whose job the
-   * owner deleted in Schedules is dropped; one due in the second pass of a fall-back hour is sent at its time.
+   * owner deleted in Schedules is dropped; one whose time has come but whose job the scheduler will run later (the Mac moved
+   * west, or the second pass of a fall-back hour) is sent at its time, unless the owner switched it off (`stopped`).
    */
   async sweep(): Promise<void> {
     const now = this.svc.now()
@@ -441,9 +439,34 @@ export class WakeMe {
         this.store.remove(row.id, ['pending'])
         continue
       }
-      // the second pass of a fall-back hour: the job is set after it (writeJob), so the wake is sent from here
-      if (now >= row.at && afterRepeat(row.at, this.zone()) !== undefined) await this.deliver(row, false)
+      // still here after the due jobs: the scheduler reads the job's wall time as a later instant, so the wake is sent from here
+      if (now < row.at || now - row.changed_at < RETRY_AFTER_MS) continue
+      if (!(await this.stopped(row.id))) await this.deliver(row, false)
     }
+  }
+
+  /**
+   * Whether the scheduler is holding a wake's job back for a reason of its own (switched off, paused, on hold, everything
+   * paused), read fresh. A job that is gone, or a scheduler that does not answer, counts as held back: the next tick looks again.
+   */
+  private async stopped(id: string): Promise<boolean> {
+    try {
+      this.svc.chronos()?.invalidate()
+      const job = (await this.svc.adapter.detail(id, null))?.detail.schedule
+      if (!job?.enabled || job.paused || job.today === 'held') return true
+      return (await this.svc.adapter.snapshot()).health.paused_all
+    } catch (e) {
+      this.svc.log('wake job not readable at its time; trying again next tick', {
+        wake: id,
+        error: (e as Error).message,
+      })
+      return true
+    }
+  }
+
+  /** A job as Schedules shows it: a wake's at the time in its own row (shown.ts), one with no row as the scheduler gave it. */
+  shown(job: ScheduleT, tz = this.zone()): ScheduleT {
+    return wakeAsShown(job, this.store.get(job.id), this.svc.now(), tz)
   }
 
   // ---- lists -----------------------------------------------------------------------------------------------------

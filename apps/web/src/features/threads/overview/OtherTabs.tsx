@@ -14,7 +14,7 @@ import { Link } from '../../../ui/link.tsx'
 import { GroupSection } from '../../schedules/GroupList.tsx'
 import { groupByThread, type OrgGroup, organize, runnerOf } from '../../schedules/logic.ts'
 import { Notice } from '../../schedules/shared.tsx'
-import { Instructions } from '../../thread-sessions/Instructions.tsx'
+import { Instructions, type InstructionsDraft } from '../../thread-sessions/Instructions.tsx'
 import { McpAllow } from '../../thread-sessions/McpAllow.tsx'
 import { saveSessionOpts } from '../../thread-sessions/OwnSession.tsx'
 import { useThreadSessionsSupported, useThreadSessionView, useWorkersStatus } from '../../thread-sessions/store.ts'
@@ -29,7 +29,15 @@ import { useThreadJobs, useThreadMessages } from './useOverview.ts'
 const note = 'm-0 text-text-2'
 
 /** The topic the agent routes by, and the thread's AGENTS.md (a thread with its own session). */
-export function InstructionsTab({ thread, form }: { thread: ThreadT; form: ThreadForm }) {
+export function InstructionsTab({
+  thread,
+  form,
+  agentsMd,
+}: {
+  thread: ThreadT
+  form: ThreadForm
+  agentsMd: InstructionsDraft
+}) {
   const am = useTalosClient().agentsMd
   const on = useFeature(AGENTS_MD_FEATURE) !== 'off'
   const view = useThreadSessionView(thread.id)
@@ -45,7 +53,7 @@ export function InstructionsTab({ thread, form }: { thread: ThreadT; form: Threa
       )}
       {view.dedicated ? (
         am && on ? (
-          <Instructions thread={thread} />
+          <Instructions thread={thread} kept={agentsMd} />
         ) : (
           <p className={note} data-testid="instructions-needs-mac">
             Update Talos on your Mac to edit this thread's instructions here.

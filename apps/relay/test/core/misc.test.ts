@@ -15,6 +15,14 @@ afterEach(async () => {
   relay = null
 })
 
+/** The row enrollment writes: the hub passes an ok pin on only for a device it knows (test-auth writes none). */
+const addDevice = (r: TestRelay, id: string) =>
+  r.runtime.store.db
+    .prepare(
+      'insert into auth_devices (id, name, pubkey_jwk, binding, pinned, revoked, created_at) values (?, ?, ?, ?, 0, 0, ?)',
+    )
+    .run(id, 'phone', '{}', 'b', Date.now())
+
 describe('catch-up summary', () => {
   it('a long gap gets a per-thread summary before the first batch', async () => {
     relay = await startTestRelay()
@@ -60,6 +68,7 @@ describe('bridge frames reach the apps', () => {
     const k = kit(relay)
     const app = await k.connectedApp()
     const bridge = await k.bridge({ verifyOwner: false, autoReply: false }).connect()
+    addDevice(relay, app.device.deviceId)
     const sent = await app.sendMessage('general', 'hello')
     await bridge.expectFrame('message', (f) => f.id === sent.id, { direction: 'in' })
     bridge.send({ type: 'receipt', message_id: sent.client_msg_id, state: 'delivered' })
@@ -89,6 +98,7 @@ describe('bridge frames reach the apps', () => {
     })
     const k = kit(relay)
     const bridge = await k.bridge().connect()
+    addDevice(relay, 'd_aaaaaaaaaaaaaaaaaaaa')
     bridge.send({ type: 'device.pinned', device_id: 'd_aaaaaaaaaaaaaaaaaaaa', ok: true })
     await waitFor(() => (relay?.transport.sent.length ?? 0) === 1, 3000, 'push')
     expect(relay.transport.sent[0]?.payload.notification.body).toBe('New device pinned')

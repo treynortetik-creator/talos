@@ -1,6 +1,7 @@
 // "Always allow" on a permission card's tool rule (always-allow-tools.ts). A card that carries Claude Code's offer AND the scope the
 // bridge proved (`session_allow.always_scope`) shows a fourth button, in plain words with the scope by its name, only when the bridge
 // says it keeps such rules. One tap signs the session allow plus `always` and the hash of the rules and the scope the words named.
+
 import {
   ALWAYS_ALLOW_TOOLS_FEATURE,
   alwaysToolHash,
@@ -11,6 +12,7 @@ import {
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { armed } from '../helpers/arm.ts'
 import { installAlwaysVisible } from '../helpers/intersection.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
@@ -145,7 +147,7 @@ describe('the Always allow button on a permission card', () => {
     const c = make('general')
     const client = withFeature(c)
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(always() as HTMLElement)
+    await userEvent.click(armed(always() as HTMLElement))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     expect(resolves(client)[0]).toMatchObject({
       type: 'card.resolve',
@@ -163,7 +165,7 @@ describe('the Always allow button on a permission card', () => {
     const c = make('main')
     const client = withFeature(c)
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(always() as HTMLElement)
+    await userEvent.click(armed(always() as HTMLElement))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     const sent = resolves(client)[0] as { always_hash: string }
     expect(sent.always_hash).toBe(alwaysToolHash(RULES, 'main'))
@@ -174,14 +176,16 @@ describe('the Always allow button on a permission card', () => {
     const c = make('general')
     const client = withFeature(c)
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Allow' })))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     expect(resolves(client)[0]).not.toHaveProperty('always')
     expect(resolves(client)[0]).not.toHaveProperty('always_hash')
     const d = make('general')
     const other = withFeature(d)
     renderWith(<LiveCard id={d.id} />, other)
-    await userEvent.click(screen.getAllByRole('button', { name: /for the rest of this session/ }).at(-1) as HTMLElement)
+    await userEvent.click(
+      armed(screen.getAllByRole('button', { name: /for the rest of this session/ }).at(-1) as HTMLElement),
+    )
     await waitFor(() => expect(resolves(other)).toHaveLength(1))
     expect(resolves(other)[0]).toMatchObject({ session: true })
     expect(resolves(other)[0]).not.toHaveProperty('always')
@@ -191,9 +195,9 @@ describe('the Always allow button on a permission card', () => {
     const c = make('general')
     const client = withFeature(c)
     renderWith(<LiveCard id={c.id} />, client)
-    await userEvent.click(screen.getByTestId('permission-open'))
+    await userEvent.click(armed(screen.getByTestId('permission-open')))
     const sheet = screen.getByTestId('approval-sheet')
-    await userEvent.click(within(sheet).getByRole('button', { name: /^Always allow:/ }))
+    await userEvent.click(armed(within(sheet).getByRole('button', { name: /^Always allow:/ })))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     expect(resolves(client)[0]).toMatchObject({ always: true, always_hash: alwaysToolHash(RULES, 'general') })
   })

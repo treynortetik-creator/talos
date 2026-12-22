@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resetAuthImplementation, setAuthImplementation } from '../../src/auth/contract.ts'
 import { RateLimiter } from '../../src/auth/limits.ts'
 import { type HookRequest, handleHookRequest } from '../../src/hooks/ingest.ts'
@@ -106,7 +106,7 @@ function slackRelay() {
     await s.drain()
     return s.eventBodies().map((e) => (e as { kind: string }).kind)
   }
-  return { s, deliver, direct, extra, reasons, kinds }
+  return { s, signed, deliver, direct, extra, reasons, kinds }
 }
 
 describe('hunt: Slack bot connection moved to another bot app', () => {
@@ -143,6 +143,69 @@ describe('hunt: Slack bot connection moved to another bot app', () => {
     await late.call
     expect(extra(bot.id).bot_user_id).toBeUndefined()
     expect(extra(bot.id).bot_app_id).toBeUndefined()
+  })
+
+  // #2044: every signature check of one delivery uses one time, so an event at the edge of Slack's 5 minutes cannot pass the
+  // first check and be dropped as an old-secret event by a later one.
+  describe('an event at the edge of the 5 minute limit, with time passing between the checks', () => {
+    const EDGE_MS = 300_000
+    const person = { user: 'U0PERSON1' }
+    const newBot = { user_id: 'U0NEWBOT1', is_bot: true }
+    /** From here on, the clock moves 5 ms after every signature check of the real Slack module. */
+    const slowVerify = (s: ReturnType<typeof slackRelay>['s']) => {
+      const real = s.rt.module('slack')
+      let checks = 0
+      vi.spyOn(s.rt, 'module').mockImplementation(() => ({
+        ...real,
+        verify: (req, conn) => {
+          const v = real.verify(req, conn)
+          checks++
+          s.f.clock.advance(5)
+          return v
+        },
+      }))
+      return () => checks
+    }
+
+    it.each([
+      { name: 'a new connection', saved: false, checks: 2 },
+      { name: 'a connection whose secret was just changed', saved: true, checks: 3 },
+    ])('$name learns from it and delivers it', async ({ saved, checks }) => {
+      const { s, signed, extra, reasons, kinds } = slackRelay()
+      const bot = await s.create('slack', { fields: { signing_secret: saved ? OLD : NEW, identity: 'bot' } })
+      if (saved) await s.api('POST', `/api/connections/${bot.id}/credentials`, { fields: { signing_secret: NEW } })
+      const r = signed(NEW, newBot, person, 'A0NEWAPP1')
+      s.f.clock.advance(EDGE_MS) // exactly at the limit: still allowed
+      const count = slowVerify(s)
+      expect((await s.post('slack', bot.id, r.body, r.headers)).status).toBe(200)
+      expect(count()).toBe(checks)
+      expect(reasons(bot.id)).not.toContain('old_secret_unlearned')
+      expect(extra(bot.id)).toMatchObject({ bot_user_id: 'U0NEWBOT1', bot_app_id: 'A0NEWAPP1' })
+      expect(await kinds()).toEqual(['slack.bot_dm'])
+    })
+
+    it('an old-secret event there is still neither learned nor delivered', async () => {
+      const { s, signed, extra, reasons, kinds } = slackRelay()
+      const bot = await s.create('slack', { fields: { signing_secret: OLD, identity: 'bot' } })
+      await s.api('POST', `/api/connections/${bot.id}/credentials`, { fields: { signing_secret: NEW } })
+      const r = signed(OLD, { user_id: 'U0OLDBOT1', is_bot: true }, person, 'A0OLDAPP1')
+      s.f.clock.advance(EDGE_MS)
+      slowVerify(s)
+      expect((await s.post('slack', bot.id, r.body, r.headers)).status).toBe(200)
+      expect(reasons(bot.id)).toEqual(['old_secret_unlearned'])
+      expect(extra(bot.id).bot_user_id).toBeUndefined()
+      expect(await kinds()).toEqual([])
+    })
+
+    it('an event already past the limit is still refused', async () => {
+      const { s, signed, extra, reasons } = slackRelay()
+      const bot = await s.create('slack', { fields: { signing_secret: NEW, identity: 'bot' } })
+      const r = signed(NEW, newBot, person, 'A0NEWAPP1')
+      s.f.clock.advance(EDGE_MS + 1)
+      expect((await s.post('slack', bot.id, r.body, r.headers)).status).toBe(401)
+      expect(reasons(bot.id)).toEqual(['stale_timestamp'])
+      expect(extra(bot.id).bot_user_id).toBeUndefined()
+    })
   })
 
   it('still learns the new bot from an event signed with the new secret that was read across the save', async () => {

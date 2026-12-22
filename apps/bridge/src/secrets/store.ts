@@ -119,6 +119,7 @@ async function run(
 
 const SECURITY = '/usr/bin/security'
 const ERR_SEC_ITEM_NOT_FOUND = 44
+const ERR_SEC_DUPLICATE_ITEM = 45
 /** Below the ~4 KB line `security -i` reads; a longer command is cut, and the rest runs as another command. */
 const SECURITY_LINE_MAX = 3800
 
@@ -129,6 +130,15 @@ export function macosKeychainStore(spawn: SecretSpawn = bunSecretSpawn): SecretS
     if (r.code === ERR_SEC_ITEM_NOT_FOUND) return undefined
     if (r.code !== 0) throw new SecretError('locked', 'Keychain locked or unreadable')
     return decodeValue(r.stdout)
+  }
+  // `security -i` reads its commands from stdin, so the value never reaches argv or `ps`. It cuts a line at about 4 KB
+  // (confirmed on a Mac: a 6 KB value stored nothing), so a longer line is refused here, never sent cut. The bridge's
+  // securityRunner (apps/keychain.ts) stores longer values as chunks behind a verified manifest; this store does not yet.
+  const add = async (flags: string, service: string, account: string, value: string): Promise<number> => {
+    const line = `add-generic-password ${flags}-s ${service} -a ${account} -w ${encodeValue(value)}\n`
+    if (Buffer.byteLength(line) > SECURITY_LINE_MAX)
+      throw new SecretError('unavailable', 'value too large for the Keychain tool')
+    return (await run(spawn, [SECURITY, '-i'], line)).code
   }
   return {
     backend: 'macos_keychain',
@@ -143,14 +153,16 @@ export function macosKeychainStore(spawn: SecretSpawn = bunSecretSpawn): SecretS
     async set(service, account, value) {
       checkNames(service, account)
       await get(service, account) // throws for an item that is not ours or a locked Keychain: never replaced blind
-      // `security -i` reads its commands from stdin, so the value never reaches argv or `ps`. It cuts a line at about 4 KB
-      // (confirmed on a Mac: a 6 KB value stored nothing), so a longer line is refused here, never sent cut. The bridge's
-      // securityRunner (apps/keychain.ts) stores longer values as chunks behind a verified manifest; this store does not yet.
-      const line = `add-generic-password -U -s ${service} -a ${account} -w ${encodeValue(value)}\n`
-      if (Buffer.byteLength(line) > SECURITY_LINE_MAX)
-        throw new SecretError('unavailable', 'value too large for the Keychain tool')
-      const r = await run(spawn, [SECURITY, '-i'], line)
-      if (r.code !== 0) throw new SecretError('unavailable', 'Keychain write failed')
+      if ((await add('-U ', service, account, value)) !== 0)
+        throw new SecretError('unavailable', 'Keychain write failed')
+    },
+    async setIfAbsent(service, account, value) {
+      checkNames(service, account)
+      // no -U: the Keychain itself refuses an item that exists, also one another process made just now
+      const code = await add('', service, account, value)
+      if (code === ERR_SEC_DUPLICATE_ITEM) return false
+      if (code !== 0) throw new SecretError('unavailable', 'Keychain write failed')
+      return true
     },
     async delete(service, account) {
       checkNames(service, account)

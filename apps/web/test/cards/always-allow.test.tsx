@@ -3,6 +3,7 @@
 // button that approves this card and allows its kind from now on. The tap is one signed card.resolve with action 'primary' and
 // always: true. A question card, a permission card, a card a notification cannot approve, a trust-key or high settings card, or
 // an older bridge, gets the card as before.
+
 import {
   ALWAYS_ALLOW_2_FEATURE,
   ALWAYS_ALLOW_FEATURE,
@@ -18,6 +19,7 @@ import { describe, expect, it } from 'vitest'
 import { ALWAYS_ALLOW_LABEL, errorCopy, OLDER_STEP_COPY, OPEN_IN_APP_COPY } from '../../src/features/cards/CardView.tsx'
 import { TalosClientError } from '../../src/lib/client.ts'
 import { HttpError } from '../../src/lib/http.ts'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
 // `on`: the bridge reads always-allow/1 and /2 (this build); `v1Only`: an older bridge that says /1 alone
@@ -186,7 +188,7 @@ describe('Always allow on a card', () => {
     const client = setup({ cards: [card] })
     withFeature(client, true)
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Always allow purchases' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Always allow purchases' })))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     const frame = resolves(client)[0] as Record<string, unknown>
     expect(frame).toMatchObject({
@@ -206,7 +208,7 @@ describe('Always allow on a card', () => {
     const client = setup({ cards: [card] })
     withFeature(client, true)
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     expect(resolves(client)[0]).toMatchObject({ action: 'primary' })
     expect(resolves(client)[0]).not.toHaveProperty('always')
@@ -217,7 +219,7 @@ describe('Always allow on a card', () => {
     const client = setup({ cards: [card] })
     withFeature(client, true)
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Deny' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Deny' })))
     await waitFor(() => expect(resolves(client)).toHaveLength(1))
     expect(resolves(client)[0]).toMatchObject({ action: 'kill' })
     expect(resolves(client)[0]).not.toHaveProperty('always')
@@ -262,7 +264,7 @@ describe('card error copy', () => {
       throw new TalosClientError('open_in_app')
     }
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     expect((await screen.findByRole('alert')).textContent).toBe(OPEN_IN_APP_COPY)
   })
 

@@ -322,12 +322,15 @@ describe('a conversation was seen (session.conversation_seen, the Mac’s name)'
     writeFileSync(path, JSON.stringify({ agent_dir: '/a', session: { id: X, conversation_seen: 'yes' } }))
     expect(readSupervisorConfig(home, '/home/alex')).toHaveProperty('error')
   })
-  it('supervisor.json’s env may not name the token or its file: they are the tray’s, read by the launch (Fable)', () => {
+  it('supervisor.json’s env may not name a sign-in token or its file, and the refusal says to sign in to Claude Code (Fable)', () => {
     const home = tmp()
     const path = join(home, SUPERVISOR_FILES.config)
     for (const k of ['CLAUDE_CODE_OAUTH_TOKEN', 'TALOS_APP_OAUTH_TOKEN_FILE']) {
       writeFileSync(path, JSON.stringify({ agent_dir: '/a', env: { [k]: '/home/talos/x' } }))
       expect(readSupervisorConfig(home, '/home/alex'), k).toMatchObject({ error: expect.stringContaining(k) })
+      expect(readSupervisorConfig(home, '/home/alex'), k).toMatchObject({
+        error: expect.stringContaining('sign in to Claude Code'),
+      })
     }
   })
   it('a session id that is not a UUID (a flag, a path) is refused: it would reach Claude Code’s argv (Fable R3-4)', () => {

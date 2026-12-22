@@ -1264,7 +1264,12 @@ describe('R3-1: where the open descriptor really is', () => {
     const w = world()
     const c = openChecked(w.file, w.roots, true, { afterResolve: w.swap })
     expect(isProblem(c)).toBe(true)
-    expect((c as { problem: string }).problem).toMatch(/inside .*never writes|changed while it was being checked/)
+    // macOS refuses the link in the open itself (O_NOFOLLOW_ANY); elsewhere the descriptor is found to be in the Talos home
+    expect((c as { problem: string }).problem).toMatch(
+      process.platform === 'darwin'
+        ? /could not be opened as the file that was checked/
+        : /inside .*never writes|changed while it was being checked/,
+    )
     untouched(w)
   })
 

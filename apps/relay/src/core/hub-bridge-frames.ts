@@ -44,7 +44,8 @@ export type BridgeFramesCtx = {
   browser: BrowserRouter
   schedules: ScheduleRouter
   getConfig(): ReturnType<Store['getConfig']>
-  setConfig(config: NonNullable<ReturnType<Store['getConfig']>>): void
+  /** `sent`: the config as the Mac sent it, for the apps' `ready`. */
+  setConfig(config: NonNullable<ReturnType<Store['getConfig']>>, sent: object): void
   cfg(): { default_thread: string }
   sendBridge(frame: Record<string, unknown>): void
   fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void
@@ -233,6 +234,12 @@ export const bridgeFrames = {
       case 'inbox.update':
       case 'app.update':
       case 'device.pinned': {
+        // An ok pin for a device the relay does not accept (unknown, revoked, or its pairing cancelled; the auth handler's rule):
+        // storing it, fanning it out and pushing "New device pinned" would be a false security notice. Ack and drop it.
+        if (frame.type === 'device.pinned' && frame.ok && !this.d.store.deviceLive(frame.device_id)) {
+          this.sendBridge(mkFrame(this.d.clock, 'ack', { ref: frame.id }))
+          return
+        }
         try {
           const { seq } = bridgeFrames.processBridgeDurable.call(this, frame, raw)
           this.sendBridge(mkFrame(this.d.clock, 'ack', { ref: frame.id, seq }))
@@ -363,9 +370,10 @@ export const bridgeFrames = {
     // Phones and the web app get the config without what the relay keeps to itself (`devices: false` settings); the relay's own
     // copy (setConfig below, store.setConfig) keeps the full value.
     // The copy is made from the config as the bridge sent it, not from this relay's parse of it: the parse drops every key this
-    // build does not know (a newer bridge's setting, the legacy `mirror` an older app still requires).
-    if (frame.type === 'config.sync')
-      stored = { ...stored, config: stripDeviceHidden((raw.config ?? frame.config) as Record<string, unknown>) }
+    // build does not know (a newer bridge's setting, the legacy `mirror` an older app still requires). It is also kept as sent,
+    // so a device that reconnects gets the same in `ready`.
+    const sentConfig = frame.type === 'config.sync' ? ((raw.config ?? frame.config) as Record<string, unknown>) : null
+    if (sentConfig) stored = { ...stored, config: stripDeviceHidden(sentConfig) }
     let reject: string | null = null
     if (frame.type === 'card.create') reject = checkNewCard(frame.card)
     if (reject) throw new FrameRejected('bad_frame', `card rejected: ${reject}`)
@@ -422,7 +430,7 @@ export const bridgeFrames = {
         case 'config.sync':
           // The signed Mac is the config's only writer and its frames arrive in order, so its sync is taken whatever
           // its rev: a restored or re-initialised config.json legitimately goes back to a lower rev.
-          store.setConfig(frame.config)
+          store.setConfig(frame.config, sentConfig ?? frame.config)
           applyConfig = true
           break
         default:
@@ -487,7 +495,7 @@ export const bridgeFrames = {
         )
         break
       case 'config.sync':
-        if (applyConfig) this.setConfig(frame.config)
+        if (applyConfig) this.setConfig(frame.config, sentConfig ?? frame.config)
         break
       case 'device.pinned':
         if (frame.ok) this.notify({ template: 'device_pinned' })

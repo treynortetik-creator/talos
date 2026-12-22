@@ -44,6 +44,7 @@ import {
   TermResizeFrame,
   TermResumeFrame,
 } from './frames-term.ts'
+import { ThreadDoneFrame } from './frames-thread-done.ts'
 import { ThreadTraceRequestFrame, ThreadTraceResponseFrame } from './frames-thread-trace.ts'
 import { VoiceLocalFrame, VoiceLocalResultFrame } from './frames-voice-local.ts'
 import { MAX_QUERY_CHARS, MAX_QUERY_TERMS } from './fts-query.ts'
@@ -400,6 +401,8 @@ export const InboxItemFrame = frame('inbox.item', { item: InboxItem })
 export const InboxUpdateFrame = frame('inbox.update', {
   event_id: z.string(),
   state: InboxItem.shape.state.optional(),
+  /** Apply only while the item is still in this state; otherwise the change is a no-op that is still acked. A late "read" from a tab that opened the item sends `new`, so it cannot undo Done set elsewhere. */
+  if_state: InboxItem.shape.state.optional(),
   snooze_until: IsoTs.optional(),
   priority: z.enum(['high', 'normal', 'low']).optional(),
   agent_summary: z.string().max(140).optional(),
@@ -1173,6 +1176,7 @@ export const frameSchemas = {
   'thread.archive': ThreadArchiveFrame,
   'thread.read': ThreadReadFrame,
   'thread.unread': ThreadUnreadFrame,
+  'thread.done': ThreadDoneFrame,
   'config.sync': ConfigSyncFrame,
   'config.patch': ConfigPatchFrame,
   'catchup.batch': CatchupBatchFrame,

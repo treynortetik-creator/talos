@@ -6,7 +6,9 @@
     python3 scripts/onboarding-state.py set later|declined|done   # keeps the saved wave
     python3 scripts/onboarding-state.py record --wave N < answers # write wave N's confirmed answers, then move on to wave N+1
 
-States: not_offered, later, declined, in_progress, done. `wave` is the wave to ask next (1 to 8). Every write goes to a
+States: not_offered, later, declined, in_progress, done. `wave` is the wave to ask next (1 to 8). `offers` counts the offers
+the session-start hook made (it makes two at most): `set` keeps it, so "not now" never buys another offer; a yes (`start`,
+`record`) drops it, so an owner who then stops after a wave is offered the rest once more. Every write goes to a
 temp file in the same folder, is flushed to disk, then renamed over the real one, so a kill leaves either the old file or
 the new one. `record` writes the answers into wiki/_onboarding-progress.md first and moves the wave second; it does nothing
 to answers already recorded for that wave, so running it again changes nothing."""
@@ -166,7 +168,7 @@ def main(argv):
         print("in_progress, wave %d" % d["wave"])
     elif cmd == "set" and len(argv) > 2 and argv[2] in ("later", "declined", "done"):
         d = need_state()
-        save(argv[2], d["wave"])
+        save(argv[2], d["wave"], **({"offers": d["offers"]} if "offers" in d else {}))
         print(argv[2])
     elif cmd == "record" and len(argv) > 3 and argv[2] == "--wave" and argv[3].isdigit() and 1 <= int(argv[3]) <= LAST_WAVE:
         answers = sys.stdin.read(MAX_BYTES + 1)

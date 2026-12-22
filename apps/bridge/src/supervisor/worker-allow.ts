@@ -51,7 +51,6 @@ export function workerAllowRules(
   i: Pick<
     WorkerInputs,
     | 'permissionHook'
-    | 'rooted'
     | 'agentDir'
     | 'cwd'
     | 'threadId'
@@ -62,9 +61,6 @@ export function workerAllowRules(
     | 'stateFence'
   >,
 ): string[] {
-  // a Talos distro's settings only narrow (rootedHookOnly): no allow rule is ever written there (an SDK session passes the
-  // channel tools as `allowedTools` instead: sdk-thread/options.ts)
-  if (i.rooted) return []
   const spot =
     i.memory !== false && i.permissionHook.state
       ? stateRuleSpot(i.cwd, i.agentDir, i.threadId, hookSharedState(i.permissionHook.state), i.stateFence)

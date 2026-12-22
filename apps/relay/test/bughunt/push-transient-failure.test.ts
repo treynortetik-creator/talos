@@ -43,7 +43,7 @@ it('a needs-you push the service refused once (503) is tried again while the car
   expect(attempts).toBeGreaterThan(1) // today 1: the owner was never told about this card
 })
 
-it('a needs-you push refused every time is tried five times in all, then left', async () => {
+it('a needs-you push refused every time is tried five times in the first quarter of an hour, then hourly until the card is over', async () => {
   const c = fakeClock('2026-10-28T09:00:00.000Z')
   relay = await startTestRelay({ clock: c })
   const r = relay
@@ -63,6 +63,9 @@ it('a needs-you push refused every time is tried five times in all, then left', 
   await waitFor(() => attempts.get(card.id) === 1, 10_000, 'the refused push')
   await advance(c, 50 * 60_000, 30_000)
   await new Promise((res) => setTimeout(res, 200))
+  expect(attempts.get(card.id)).toBe(5)
+  await advance(c, 30 * 60_000, 30_000) // the card ran out before the next try
+  await new Promise((res) => setTimeout(res, 200)) // timing-ok: a window in which nothing may be sent
   expect(attempts.get(card.id)).toBe(5)
   expect(r.runtime.store.getState(`needs_you_owed:${card.id}`)).toBeNull()
   await b.close()

@@ -1,5 +1,6 @@
 // The generic menu card (a numbered menu the Mac read off a pane): the screen's text as read, one button per row, and one signed answer with that
 // row's index.
+
 import {
   type CardT,
   cardNotice,
@@ -11,6 +12,7 @@ import {
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { pushApproveRefusal } from '../../src/features/cards/pushApprove.ts'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, renderWith, setup } from './helpers.tsx'
 
 const NOW = Date.now()
@@ -84,7 +86,7 @@ describe('the generic menu card', () => {
   it('a tap sends one resolve with that row and no words', async () => {
     const client = show(card())
     const resolve = vi.spyOn(client, 'resolveCard')
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Cancel' })))
+    await act(async () => void fireEvent.click(armed(screen.getByRole('button', { name: 'Cancel' }))))
     await waitFor(() => expect(resolve).toHaveBeenCalledTimes(1))
     const [id, input] = resolve.mock.calls[0] as [string, Record<string, unknown>]
     expect(id).toBe('c_01JBF3V7Q8K2M4N6P8R0S2T40A')

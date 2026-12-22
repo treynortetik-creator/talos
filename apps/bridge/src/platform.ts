@@ -2,8 +2,8 @@
 // Mac, a Linux computer, or the Windows PC, whose bridge runs in Talos's own Linux distro and so is told apart by root's marker
 // there (Titan, 2026-11-14), never by WSL alone: a developer's own WSL Ubuntu has a terminal and no Talos tray, so it is Linux.
 // The marker: /etc/talos-wsl/marker, which the Windows installer writes as
-// root when it makes the distro (kit.py and uninstall.ps1 read it as "a distro Talos made"). It counts only as root wrote it, as
-// rooted-kit.ts checks /etc/talos: a plain file of root's, in a folder of root's, neither writable by group or others, holding
+// root when it makes the distro (kit.py and uninstall.ps1 read it as "a distro Talos made"). It counts only as root wrote it:
+// a plain file of root's, in a folder of root's, neither writable by group or others, holding
 // exactly "talos" and a newline. Anything else is a Linux computer, never the Windows PC: a sentence for the Windows PC tells
 // its owner to use the tray, so no other account may make a computer read as one.
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'

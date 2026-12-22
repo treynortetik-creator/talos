@@ -1,13 +1,14 @@
 // Shared state helpers for the socket client: the persisted render cache (snapshot and its debounced save), and the small store writers every other part uses.
 
 import { type AgentConfigT, type CardT, type MessageT, ownValue } from '@talos-app/protocol'
+import { cardSeqOf, cardsToSave, withCardSeq } from './cardCache.ts'
 import type { ClientState } from './client.ts'
 import { byPlace, placeSeqOf } from './historyPlace.ts'
 import { SNAPSHOT, UNREAD_SEQ_THREADS, UNREAD_SEQS_PER_THREAD } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
 import type { OutboxEntry } from './socket-types.ts'
 import { isUpdateNote } from './unknownFrames.ts'
-import { quietUnread } from './unreadUpdate.ts'
+import { isDeletedThread, quietUnread } from './unreadUpdate.ts'
 
 /** The first change after a quiet spell is saved after this long. */
 const SAVE_DEBOUNCE_MS = 250
@@ -88,7 +89,7 @@ export function createSocketState(c: SocketCtx) {
       messages,
       threads: s.threads,
       config: s.config,
-      cards: s.cards,
+      cards: cardsToSave(s.cards, { messages, inbox: s.inbox }, Date.now(), cacheLimit),
       inbox: s.inbox,
       unread: s.unread,
       readUpto: s.readUpto,
@@ -176,7 +177,8 @@ export function createSocketState(c: SocketCtx) {
       // a card.create stored before the relay sent its own expiry (an older relay, a catch-up from before) keeps the one
       // this device already has
       const had = i >= 0 ? (s.cards[i] as CardT).relay_expires_at : undefined
-      const next = had && !card.relay_expires_at ? { ...card, relay_expires_at: had } : card
+      const timed = had && !card.relay_expires_at ? { ...card, relay_expires_at: had } : card
+      const next = i >= 0 && cardSeqOf(timed) === undefined ? withCardSeq(timed, cardSeqOf(s.cards[i] as CardT)) : timed
       if (i >= 0) cards[i] = next
       else cards.push(next)
       return { cards }
@@ -232,6 +234,7 @@ export function createSocketState(c: SocketCtx) {
     return seqs.size
   }
   const bumpUnread = (threadId: string, seq?: number) => {
+    if (isDeletedThread(store.getState().config, threadId)) return // the relay does not count it either (store.ts appendEvent)
     noteUnreadSeq(threadId, seq)
     set((s) => ({ unread: { ...s.unread, [threadId]: (ownValue(s.unread, threadId) ?? 0) + 1 } }))
   }

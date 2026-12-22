@@ -10,7 +10,6 @@ import {
   grantScopes,
   isBlockedHost,
   isBlockedHostname,
-  isNeedsYouPush,
   isQuiet,
   NativeGrant,
   noticeSubtitle,
@@ -31,11 +30,14 @@ import { checkedLookup } from '@talos-app/protocol/guarded-fetch'
 import webpush from 'web-push'
 import type { Clock, Logger, PushService, PushTransport, RichPushInput } from '../services.ts'
 import type { NtfySink } from './alerts-ntfy.ts'
+import { markCardPushed, needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import type { ApnsSender, SendGate } from './push-apns.ts'
 import { nativeGrantExpired, PushReadoutOrder, putPushLast, type SealWhy } from './push-last.ts'
+import { badToken, NTFY_TAKER, noteTook, phoneTaker, tookAll, webTaker } from './push-took.ts'
 import { holdForSummary } from './quiet-summary.ts'
 import type { PushSub, Store } from './store.ts'
+import { threadHolds } from './thread-rule.ts'
 
 export class NoopTransport implements PushTransport {
   readonly name = 'webpush' as const
@@ -186,6 +188,12 @@ export type PushCounts = {
   ntfy?: boolean
 }
 
+/**
+ * `events`: what this push tells the owner about. A device that already took all of them is not rung again and counts as sent and accepted, so
+ * a caller reads the counts as "who has it by now" (push-took.ts).
+ */
+type SendOpts = { force?: boolean; fromHealth?: boolean; rich?: RichPushInput; events?: readonly string[] }
+
 export type PushOutcome = { last_ok_at: number | null; last_error_at: number | null }
 
 /** The only threads whose names may travel to Apple: the two built in. Everything else is something a person or an agent named. */
@@ -265,25 +273,16 @@ export class CorePush implements PushService {
    * alert: once per outage, rate-limited, quiet-window aware).
    */
   /** Sends `intent` by the owner's rules; says what happened, like notifyCounted, for a caller that wants to know. */
-  async notify(
-    intent: PushIntent,
-    opts: { force?: boolean; fromHealth?: boolean; rich?: RichPushInput } = {},
-  ): Promise<PushCounts | null> {
+  async notify(intent: PushIntent, opts: SendOpts = {}): Promise<PushCounts | null> {
     return this.run(intent, opts)
   }
 
   /** Like `notify`, but says what happened: how many pushes were attempted and accepted (null = the rules held it back). */
-  async notifyCounted(
-    intent: PushIntent,
-    opts: { force?: boolean; fromHealth?: boolean; rich?: RichPushInput } = {},
-  ): Promise<PushCounts | null> {
+  async notifyCounted(intent: PushIntent, opts: SendOpts = {}): Promise<PushCounts | null> {
     return this.run(intent, opts)
   }
 
-  private async run(
-    intent: PushIntent,
-    opts: { force?: boolean; fromHealth?: boolean; rich?: RichPushInput },
-  ): Promise<PushCounts | null> {
+  private async run(intent: PushIntent, opts: SendOpts): Promise<PushCounts | null> {
     const cfg = this.d.config() ?? DEFAULT_AGENT_CONFIG
     if (intent.template === 'session_stopped' && !opts.fromHealth && !opts.force) {
       this.skip(intent, 'health_owned')
@@ -308,21 +307,22 @@ export class CorePush implements PushService {
           this.skip(intent, 'quiet')
           return null
         }
-        const thread = intent.thread_id ? cfg.threads.find((t) => t.id === intent.thread_id) : undefined
-        if (thread?.notify === 'off') {
-          this.skip(intent, 'thread_off')
-          return null
-        }
-        if (thread?.notify === 'needs_you' && !isNeedsYouPush(intent)) {
-          this.skip(intent, 'thread_needs_you')
+        const held = threadHolds(intent, cfg)
+        if (held) {
+          this.skip(intent, held)
           return null
         }
       }
     }
     const badge = this.badge(cfg)
     const payload = buildPushPayload({ app_badge: badge, ...intent }, cfg, opts.rich?.openOnly)
+    const events = opts.events ?? []
+    const took = tookAll(this.d.store, events)
     const ntfy =
-      health && this.d.ntfy ? await this.d.ntfy.send(payload.notification.body, payload.notification.title) : undefined
+      health && this.d.ntfy
+        ? took.has(NTFY_TAKER) || (await this.d.ntfy.send(payload.notification.body, payload.notification.title))
+        : undefined
+    if (ntfy === true) noteTook(this.d.store, events, [NTFY_TAKER])
     const apple = forApple(buildPushPayload({ app_badge: badge, ...intent }, appleConfig(cfg)), (tid) =>
       this.d.store.pushRef(tid),
     )
@@ -332,7 +332,15 @@ export class CorePush implements PushService {
       apple,
       opts.rich ? this.richFor(intent, cfg, payload, opts.rich) : undefined,
       opts.rich?.openOnly === true,
+      {
+        events,
+        took,
+        // Send test says what Apple answered, and the browser that took "stopped" may be the one on the Mac that is gone
+        waitForBadToken: opts.force === true || intent.template === 'session_stopped',
+      },
     )
+    if (intent.template === 'needs_you' && intent.card_id && counts.ok > 0 && !needsYouRefused(counts))
+      markCardPushed(this.d.store, intent.card_id)
     return ntfy === undefined ? counts : { ...counts, ntfy }
   }
 
@@ -495,6 +503,15 @@ export class CorePush implements PushService {
     applePayload: PushPayloadT,
     rich?: RichContentT | 'failed' | null,
     openOnly = false,
+    {
+      events,
+      took,
+      waitForBadToken,
+    }: { events: readonly string[]; took: ReadonlySet<string>; waitForBadToken: boolean } = {
+      events: [],
+      took: new Set(),
+      waitForBadToken: true,
+    },
   ): Promise<PushCounts> {
     let unreadableSubs = 0
     let timedOut = 0
@@ -540,6 +557,7 @@ export class CorePush implements PushService {
     // go: the Home Screen web app and the native app are separate devices to the relay (review H4: no dedupe).
     const native = Promise.all(
       devices.map(async (dev) => {
+        if (took.has(phoneTaker(dev.deviceId))) return true
         // When this push started: the readout keeps the push sent last, not the one Apple answered last.
         const startedAt = this.d.clock.now()
         const finishReadout = rich ? this.readouts.start(dev.deviceId) : undefined
@@ -611,12 +629,17 @@ export class CorePush implements PushService {
         // Only Apple's 410 deletes a token. A 400 (BadDeviceToken, DeviceTokenNotForTopic) can be a wrong host or a
         // mistyped APNS_BUNDLE_ID, and deleting would turn a config typo into a silent permanent off (review M2).
         if (res.gone) this.d.store.deleteGonePushDevice(dev)
+        if (res.ok) noteTook(this.d.store, events, [phoneTaker(dev.deviceId)]) // at once: another device may take half a minute
         this.d.log.info({ template: intent.template, via: 'apns', ok: res.ok, gone: res.gone }, 'push sent')
+        const bad = res.reason === 'BadDeviceToken' || res.reason === 'DeviceTokenNotForTopic'
+        // no answer about the token (a timeout, Apple being busy) leaves the count as it is
+        if ((bad || res.ok) && badToken(this.d.store, dev, bad) && !waitForBadToken) return 'dead'
         return res.ok
       }),
     )
     const web = Promise.all(
       subs.map(async (sub) => {
+        if (took.has(webTaker(sub.endpoint))) return true
         const res = await this.withinDeadline(
           () => this.d.transport.send(sub, payload, { secondsLeft }),
           { ok: false, gone: false },
@@ -624,13 +647,17 @@ export class CorePush implements PushService {
         )
         this.record(res.ok)
         if (res.gone) this.d.store.deleteSub(sub.endpoint)
+        if (res.ok) noteTook(this.d.store, events, [webTaker(sub.endpoint)])
         this.d.log.info({ template: intent.template, ok: res.ok, gone: res.gone }, 'push sent')
         return res.ok
       }),
     )
-    const nativeResults = (await native).filter((r): r is boolean => r !== null)
+    const phones = await native
+    const nativeResults = phones.filter((r): r is boolean => typeof r === 'boolean')
     if (unreadable > 0) nativeResults.push(false)
-    const results = [...nativeResults, ...(await web), ...Array<boolean>(unreadableSubs).fill(false)]
+    // a phone whose token Apple keeps calling bad was tried and refused, but nobody goes on waiting for it when a browser took the push
+    const dead = phones.filter((r) => r === 'dead').map(() => false)
+    const results = [...nativeResults, ...dead, ...(await web), ...Array<boolean>(unreadableSubs).fill(false)]
     return {
       sent: results.length,
       ok: results.filter(Boolean).length,

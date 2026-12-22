@@ -1,5 +1,6 @@
 // Regression tests for the needs-you cards. Each `it` names the finding id it pins.
 // R-PASS tests are checks of behaviour that already held.
+
 import { SetupSpec, type SetupSpecT } from '@talos-app/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -8,6 +9,7 @@ import { CardView } from '../../src/features/cards/CardView.tsx'
 import { HomeScreen } from '../../src/features/home/HomeScreen.tsx'
 import { InboxScreen } from '../../src/features/inbox/InboxScreen.tsx'
 import { IntegrationsScreen, IntegrationWizard } from '../../src/features/integrations/index.tsx'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, makeItem, renderWith, setup } from './helpers.tsx'
 
 const HOSTILE = '<img src=x onerror="window.__xss=1"><script>window.__xss=1</script><svg onload="window.__xss=1">'
@@ -30,7 +32,7 @@ describe('PR4 review: cards', () => {
       calls.push(input.action)
     })
     renderWith(<LiveCard id={card.id} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Send' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Send' })))
     await waitFor(() => expect(calls).toEqual(['primary']))
     // The owner (or a double tap) can now fire a second, distinct decision.
     const kill = screen.queryByRole('button', { name: 'Kill draft' })
@@ -77,7 +79,7 @@ describe('PR4 review: cards', () => {
     })
     const client = setup({ cards: [card] })
     const { container } = renderWith(<CardView card={card} threadName={HOSTILE} />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'Details' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Details' })))
     noInjectedMarkup(container)
   })
 })
@@ -95,7 +97,7 @@ describe('PR4 review: home', () => {
   it('F11: the long-press menu takes focus and closes on Escape', async () => {
     const client = setup({ cards: [makeCard({ title: 'Menu card' })] })
     renderWith(<HomeScreen />, client)
-    await userEvent.click(screen.getByRole('button', { name: 'More actions for Menu card' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'More actions for Menu card' })))
     const dialog = screen.getByRole('dialog')
     expect(dialog.contains(document.activeElement)).toBe(true)
     await userEvent.keyboard('{Escape}')
@@ -127,7 +129,7 @@ describe('PR4 review: inbox', () => {
     const client = setup({ inbox: [item] })
     const { baseElement } = renderWith(<InboxScreen />, client)
     noInjectedMarkup(baseElement as HTMLElement)
-    fireEvent.click(baseElement.querySelector(`[data-event-id="${item.id}"] button`) as HTMLElement)
+    fireEvent.click(armed(baseElement.querySelector(`[data-event-id="${item.id}"] button`) as HTMLElement))
     await screen.findByTestId('item-summary')
     noInjectedMarkup(baseElement as HTMLElement)
   })
@@ -155,11 +157,11 @@ describe('PR4 review: integrations', () => {
     const client = setup()
     client.api.catalog = async () => [filterSpec()]
     renderWith(<IntegrationWizard onDone={() => {}} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: /Any app/ }))
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.click(armed(await screen.findByRole('button', { name: /Any app/ })))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Next' })))
     await screen.findByText('Step 3 of 5')
     await screen.findByText('URL')
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Next' })))
     const conn = (await client.api.connections.list())[0]
     act(() => {
       client.store.setState((s) => ({
@@ -167,9 +169,9 @@ describe('PR4 review: integrations', () => {
         inbox: [makeItem({ connection: conn?.id ?? '', title: 'First', ts: new Date().toISOString() }), ...s.inbox],
       }))
     })
-    await userEvent.click(await screen.findByRole('button', { name: 'Adjust what reaches me' }))
-    await userEvent.click(screen.getByRole('checkbox', { name: 'Only important' }))
-    await userEvent.click(screen.getByRole('button', { name: 'Next' }))
+    await userEvent.click(armed(await screen.findByRole('button', { name: 'Adjust what reaches me' })))
+    await userEvent.click(armed(screen.getByRole('checkbox', { name: 'Only important' })))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Next' })))
     await waitFor(async () => {
       const after = (await client.api.connections.list())[0]
       expect(after?.filters).toEqual({ important: false })
@@ -192,7 +194,7 @@ describe('PR4 review: integrations', () => {
     const client = setup()
     client.api.catalog = async () => [filterSpec()]
     const { container } = renderWith(<IntegrationWizard integrationId="generic" onDone={() => {}} />, client)
-    await userEvent.click(await screen.findByRole('button', { name: 'Next' }))
+    await userEvent.click(armed(await screen.findByRole('button', { name: 'Next' })))
     await screen.findByText('URL')
     noInjectedMarkup(container)
   })

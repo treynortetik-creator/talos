@@ -247,13 +247,13 @@ const withoutRemoteMarker = (parts: string[]): string[] =>
 
 /**
  * The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older
- * builds `… to apply`): a part `✔ Update installed` (or `✓`) with, straight after it, `Restart to update` or `Restart to apply`, or as the
- * LAST part of the row that one cut at the pane's edge (`Restart t…`: at least `Restart t`, then `…`). Only the pair is known, once on a
+ * builds `… to apply`; 2.1.354 `/restart to apply`, issue 2429): a part `✔ Update installed` (or `✓`) with, straight after it, one of
+ * RESTART_WORDS, or as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only the pair is known, once on a
  * row: either part alone, a second pair or other words give no known part. Returns the parts without the pair, and whether there was one.
  * BoxFrame.swift `withoutUpdateNotice`, the same.
  */
 const UPDATE_INSTALLED = /^[✔✓] Update installed$/
-const RESTART_WORDS = ['Restart to update', 'Restart to apply']
+const RESTART_WORDS = ['Restart to update', 'Restart to apply', '/restart to apply']
 function withoutUpdateNotice(parts: string[]): { parts: string[]; notice: boolean } {
   const i = parts.findIndex((p) => UPDATE_INSTALLED.test(p))
   const next = parts[i + 1]

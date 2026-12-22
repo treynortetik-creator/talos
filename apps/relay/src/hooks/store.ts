@@ -179,8 +179,11 @@ export function addDelivery(
   return Number(r.lastInsertRowid)
 }
 
+/** The row for requests to a paused connection. Nobody checked their signature, so `stats24h` leaves their count out. */
+export const PAUSED_REASON = 'paused'
+
 /**
- * A verified delivery that is dropped, not stored (pre-filtered, refused, held-full): one row per reason per minute, with
+ * A delivery that is dropped, not stored (pre-filtered, refused, held-full, paused): one row per reason per minute, with
  * `received` counting every drop in it, so a flood cannot grow the table without limit, and pushes
  * the owner's other rows out of Recent deliveries (the last 20) far more slowly.
  */
@@ -214,9 +217,9 @@ export function keptSince(rt: HooksRuntime, connId: string, afterId: number): nu
 export function stats24h(rt: HooksRuntime, connId: string): { received: number; kept: number } {
   const r = rt.services.db
     .prepare(
-      'select coalesce(sum(received), 0) as received, coalesce(sum(kept), 0) as kept from hooks_deliveries where conn_id = ? and at >= ?',
+      'select coalesce(sum(received), 0) as received, coalesce(sum(kept), 0) as kept from hooks_deliveries where conn_id = ? and at >= ? and reason is not ?',
     )
-    .get(connId, rt.now() - DAY_MS) as { received: number; kept: number }
+    .get(connId, rt.now() - DAY_MS, PAUSED_REASON) as { received: number; kept: number }
   return r
 }
 

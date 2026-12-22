@@ -13,4 +13,16 @@ struct AutoUpdaterClockTests {
     let uptime = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e9
     #expect(abs(awake - uptime) < 1, "awake \(awake) vs uptime \(uptime)")
   }
+
+  /// #2301: the swap's age is this kernel value taken from that clock. In raw ticks, or on a clock that counts sleep, the age is nonsense.
+  @Test func aProcessStartIsReadOnTheSameClock() throws {
+    let pid = try #require(AutoUpdater.spawnDetached(["/bin/sleep", "5"], [:], "/dev/null"))
+    defer {
+      kill(pid, SIGKILL)
+      var status: Int32 = 0
+      waitpid(pid, &status, 0)
+    }
+    let age = AutoUpdater.awakeSeconds() - (try #require(AutoUpdater.awakeStart(pid)))
+    #expect(age >= 0 && age < 5, "a swap started just now reads as \(age) s old")
+  }
 }

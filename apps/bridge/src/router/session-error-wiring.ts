@@ -58,7 +58,8 @@ export function wireSessionErrors(
       // the router handed it to main (with a claim, or, when the thread stopped being its own between its two decisions, without one): retire the
       // original too, after the fact (a crash here can only leave a duplicate, never a loss)
       const thread = supersedes === undefined ? undefined : store.route(supersedes)?.thread_id
-      if (supersedes !== undefined && thread !== undefined) store.supersede(supersedes, thread, ctx.clock.now())
+      if (supersedes !== undefined && thread !== undefined)
+        store.supersede(supersedes, thread, ctx.clock.now(), 'resent')
       return 'main'
     },
     lastRecord: (cwd, session) => {

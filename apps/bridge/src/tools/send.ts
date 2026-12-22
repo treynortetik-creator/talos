@@ -16,22 +16,14 @@ import {
   wantVoiceReply,
 } from '@talos-app/protocol'
 import { detachedCall } from '../call-note.ts'
-import { BridgeRefusedError } from '../cli-link.ts'
 import type { BridgeContext } from '../context.ts'
 import { replyFrame } from '../frames-out.ts'
 import { inlineCommandNote } from '../inline-commands.ts'
 import { kindFor } from '../media.ts'
 import { say } from '../owner-words.ts'
-import { RelayHttpError } from '../relay-http.ts'
+import { sendRecorded } from '../recorded-send.ts'
 import { VOICE_ATTACH_WAIT_MS } from '../speak/service.ts'
-import {
-  assertFrameFits,
-  BridgeNotRunningError,
-  MainNotAnsweringError,
-  OutboxEnqueueError,
-  RelayRejectedError,
-  SendCancelledError,
-} from '../transport.ts'
+import { assertFrameFits } from '../transport.ts'
 import { synthesize, type TtsResult } from '../tts.ts'
 import { hubVoice } from '../worker/hub-files.ts'
 import { ALWAYS_LOAD, fail, needStr, ok, postThreadArg, str, ToolError, threadProps } from './common.ts'
@@ -76,25 +68,6 @@ export async function uploadAll(ctx: BridgeContext, paths: string[]): Promise<At
   const out: AttachmentRefT[] = []
   for (const p of paths) out.push(await ctx.media.upload(p, { sender: workerOpts(ctx) }))
   return out
-}
-
-/**
- * The frame itself was refused, so it can never land: the hub or the relay said no, or the relay answered 400 or 413 (it checks
- * a repeated frame id before those, so a frame it already holds never gets them). A 401, 408 or 429 says only that this one
- * request was not stored, while the frame may have landed another way (main's own send of a thread session's post); anything
- * else may have landed too.
- */
-function neverDelivered(e: unknown): boolean {
-  if (
-    e instanceof RelayRejectedError ||
-    e instanceof BridgeNotRunningError ||
-    e instanceof MainNotAnsweringError ||
-    e instanceof SendCancelledError ||
-    e instanceof OutboxEnqueueError ||
-    e instanceof BridgeRefusedError
-  )
-    return true
-  return e instanceof RelayHttpError && (e.status === 400 || e.status === 413)
 }
 
 declare const snapshotBrand: unique symbol
@@ -142,17 +115,7 @@ export async function deliverAgentFrame(
 ): Promise<string> {
   const { message } = frame
   assertFrameFits(frame) // before the local history takes a message that could never be delivered
-  // stored first, so the relay's ack can set its seq; taken out again only when it is certain nothing will ever deliver it (the
-  // hub refused a thread session's post, the relay rejected it): a refused reply must not stay in the Mac's history as if the
-  // owner had seen it. A timeout, a dropped connection or a server error may still have reached the relay, so that row stays.
-  ctx.store.addMessage(message)
-  let r: Awaited<ReturnType<typeof ctx.transport.sendDurable>>
-  try {
-    r = await ctx.transport.sendDurable(frame)
-  } catch (e) {
-    if (neverDelivered(e) && !ctx.store.outboxGet(frame.id)) ctx.store.deleteMessage(message.id)
-    throw e
-  }
+  const r = await sendRecorded(ctx, frame)
   if (r.state === 'acked' && r.seq !== undefined) ctx.store.setSeq(message.id, r.seq)
   // D39: only a post in the thread settles what the owner sent; a read or a status line does not. A voice follow-up settles nothing: its
   // text went out first and settled what came before it; whatever the owner sent since is still waiting for an answer.

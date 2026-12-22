@@ -3,7 +3,8 @@
 // within MAC_ALERT_MIN_GAP_MIN of the previous one), `mac_back` only if a down push went out in that outage, `mod_quiet`
 // once per outage. A Mac-side alert inside the quiet window is held; at the window's end the condition is re-checked and
 // the alert is sent only if it still holds, so a laptop asleep all night produces nothing. The flags live in store state, so
-// a redeploy does not repeat an alert. All of it is clock-driven (one poll), never a socket event: a laptop that opens and
+// a redeploy does not repeat an alert. An alert nobody's phone took is tried again while its condition holds (`retry`).
+// All of it is clock-driven (one poll), never a socket event: a laptop that opens and
 // shuts five times an evening is one push.
 
 import type { AgentConfigT } from '@talos-app/protocol'
@@ -22,9 +23,11 @@ import { bridgeAuthRefusedAt } from '../auth/contract.ts'
 import type { RelayEnv } from '../env.ts'
 import type { Bus, Clock, Logger } from '../services.ts'
 import { RELEASE, VERSION } from '../version.ts'
+import { needsYouRefused } from './card-reminder.ts'
 import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { isBridgeSuperseded, registerRelayFeature } from './features.ts'
-import type { CorePush } from './push.ts'
+import type { CorePush, PushCounts } from './push.ts'
+import { forgetTook, pushRetryMs } from './push-took.ts'
 import type { Store } from './store.ts'
 
 /** The bridge counts as gone after this long (the hub's SESSION_STOPPED_AFTER_MS). */
@@ -34,6 +37,11 @@ export const HEALTH_POLL_MS = 15_000
 const STATE_KEY = 'health_watch'
 const BEAT_KEY = 'health_beat'
 const BEAT_AT_KEY = 'health_beat_at'
+
+/** How long the bridge must stay connected before an outage counts as over. */
+const BACK_STABLE_MS = 2 * 60_000
+type Alert = 'session_stopped' | 'mod_quiet' | 'mac_back' | 'disk_low'
+type Retry = Partial<Record<Alert, { tries: number; at: number }>>
 
 type Persisted = {
   /** When the last `session_stopped` went out (the min-gap rule). */
@@ -46,6 +54,8 @@ type Persisted = {
   mod_notified: boolean
   /** `disk_low` went out in this episode; cleared only when free space is back above DISK_RECOVERED_BYTES. */
   disk_notified: boolean
+  /** Alerts that were refused: how often so far, and when the next try may go. */
+  retry: Retry
 }
 const FRESH: Persisted = {
   last_mac_alert_at: null,
@@ -53,6 +63,7 @@ const FRESH: Persisted = {
   heard: null,
   mod_notified: false,
   disk_notified: false,
+  retry: {},
 }
 
 /** A beat gap longer than this means the bridge reconnected in between (it beats every 60 s). */
@@ -83,11 +94,14 @@ export class HealthWatch {
   private beatLiveAt: number | null = null
   private lastBeatAt: number | null = null
   private wasOnline: boolean
+  /** When this bridge connection was first seen; it says something only while the bridge is online. */
+  private onlineSince: number
 
   constructor(private d: HealthDeps) {
     this.upSince = d.clock.now()
     this.st = this.load()
     this.wasOnline = d.bus.bridgeOnline()
+    this.onlineSince = this.upSince
   }
 
   start(): void {
@@ -131,15 +145,48 @@ export class HealthWatch {
     return isQuiet(new Date(this.d.clock.now()), cfg.quiet_window, cfg.timezone)
   }
 
-  private fire(template: 'session_stopped' | 'mod_quiet' | 'mac_back' | 'disk_low'): void {
-    this.d.push
-      .notify({ template }, { fromHealth: true })
+  /**
+   * Sends one alert whose flag the caller has just set. Refused (nobody's phone took it, nor ntfy): `undo` says how to take the
+   * flag back, or null when it no longer applies, and the rule sends it again once `retry` is due. `answered` sees every answer.
+   */
+  private fire(
+    template: Alert,
+    undo: (st: Persisted) => Partial<Persisted> | null,
+    answered?: (res: PushCounts) => void,
+  ): void {
+    const event = `health:${template}`
+    if (!this.st.retry[template]) forgetTook(this.d.store, event) // a new one, not a try again: every device is told
+    void this.d.push
+      .notifyCounted({ template }, { fromHealth: true, events: [event] })
+      .then((res) => {
+        this.st = this.load()
+        if (res) answered?.(res)
+        if (!needsYouRefused(res) || res?.ntfy === true) return this.settled(template)
+        const back = undo(this.st)
+        const tries = (this.st.retry[template]?.tries ?? 0) + 1
+        if (!back) return this.settled(template)
+        // a device that took it is not rung again (push-took.ts), so this goes on until a phone has it or its condition is over
+        this.update({
+          ...back,
+          retry: { ...this.st.retry, [template]: { tries, at: this.d.clock.now() + pushRetryMs(tries) } },
+        })
+      })
       .catch((e) => this.d.log.error({ err: e instanceof Error ? e.name : 'error', template }, 'health push failed'))
+  }
+  /** Told, given up, or its condition is over: the next one starts counting again. */
+  private settled(template: Alert): void {
+    if (!this.st.retry[template]) return
+    const { [template]: _, ...retry } = this.st.retry
+    this.update({ retry })
+  }
+  private due(template: Alert): boolean {
+    return this.d.clock.now() >= (this.st.retry[template]?.at ?? 0)
   }
 
   /** Bridge gone: its beat is no longer live. Also run by status(), so the app never reads a dead process's beat between ticks. */
   private noteOnline(): boolean {
     const online = this.d.bus.bridgeOnline()
+    if (online && !this.wasOnline) this.onlineSince = this.d.clock.now()
     if (!online && this.wasOnline) {
       this.beatLive = false
       this.beatLiveAt = null
@@ -156,12 +203,17 @@ export class HealthWatch {
     const online = this.noteOnline()
     const quiet = this.quietNow()
     if (online) {
-      if (this.st.down_handled) this.update({ down_handled: false })
-      // The phone last heard "stopped": a "back" is owed. It is held through the quiet window and survives blips and
-      // redeploys; it is only superseded by a new "stopped" going out (which sets `heard` to down again anyway).
-      if (this.st.heard === 'down' && !quiet) {
-        this.update({ heard: 'up' })
-        this.fire('mac_back')
+      // Only a connection that lasts ends the outage: a bridge that comes up and dies within seconds, over and over, must not
+      // tell the owner "back" (nor "stopped" once more) each time while the Mac is really gone.
+      if (now - this.onlineSince >= BACK_STABLE_MS) {
+        if (this.st.down_handled) this.update({ down_handled: false })
+        this.settled('session_stopped')
+        // The phone last heard "stopped": a "back" is owed. It is held through the quiet window and survives blips and
+        // redeploys; it is only superseded by a new "stopped" going out (which sets `heard` to down again anyway).
+        if (this.st.heard === 'down' && !quiet && this.due('mac_back')) {
+          this.update({ heard: 'up' })
+          this.fire('mac_back', (st) => (st.heard === 'up' ? { heard: 'down' } : null))
+        }
       }
       this.modRule(now, quiet)
       this.diskRule(quiet)
@@ -173,35 +225,34 @@ export class HealthWatch {
     const gapMs = this.d.env.MAC_ALERT_MIN_GAP_MIN * 60_000
     const last = this.st.last_mac_alert_at
     // inside the gap: wait. A short outage ends before the gap does (silent); a long one is alerted when the gap runs out.
-    if (last !== null && now - last < gapMs) return
+    // An alert of this same outage that the phone refused is not held up by its own gap.
+    if (last !== null && now - last < gapMs && !this.st.retry.session_stopped) return
+    if (!this.due('session_stopped')) return
     this.update({ down_handled: true, last_mac_alert_at: now })
-    // "heard down" only once a push may have reached the owner: a "Mac is back" for an outage the owner was never told about
-    // is noise (bug hunt R15)
-    void this.d.push
-      .notifyCounted({ template: 'session_stopped' }, { fromHealth: true })
-      .then((res) => {
-        // heard: a send was accepted, or ran out of time (the service may well have delivered it), or ntfy took it
-        if (res === null || (res.ok === 0 && (res.timedOut ?? 0) === 0 && res.ntfy !== true)) return
-        this.st = this.load()
-        this.update({ heard: 'down' })
-      })
-      .catch((e) =>
-        this.d.log.error(
-          { err: e instanceof Error ? e.name : 'error', template: 'session_stopped' },
-          'health push failed',
-        ),
-      )
+    this.settled('mac_back')
+    this.fire(
+      'session_stopped',
+      (st) => (st.down_handled ? { down_handled: false } : null), // not when the Mac came back meanwhile
+      (res) => {
+        // "heard down" only once a push may have reached the owner: a "Mac is back" for an outage the owner was never told about
+        // is noise (bug hunt R15). A send was accepted, or ran out of time (the service may well have delivered it), or ntfy took it.
+        if (res.ok > 0 || (res.timedOut ?? 0) > 0 || res.ntfy === true) this.update({ heard: 'down' })
+        // nobody got it: the gap between two alerts does not count it
+        else if (this.st.last_mac_alert_at === now) this.update({ last_mac_alert_at: last })
+      },
+    )
   }
 
   private modRule(now: number, quiet: boolean): void {
     const m = this.modQuiet(now)
     if (!m) {
       if (this.st.mod_notified && this.beatLive) this.update({ mod_notified: false })
+      if (this.beatLive) this.settled('mod_quiet')
       return
     }
-    if (this.st.mod_notified || quiet) return
+    if (this.st.mod_notified || quiet || !this.due('mod_quiet')) return
     this.update({ mod_notified: true })
-    this.fire('mod_quiet')
+    this.fire('mod_quiet', (st) => (st.mod_notified ? { mod_notified: false } : null))
   }
 
   /**
@@ -215,11 +266,12 @@ export class HealthWatch {
     if (!this.beatLive || free === undefined) return
     if (free >= DISK_RECOVERED_BYTES) {
       if (this.st.disk_notified) this.update({ disk_notified: false })
+      this.settled('disk_low')
       return
     }
-    if (free >= DISK_LOW_BYTES || this.st.disk_notified || quiet) return
+    if (free >= DISK_LOW_BYTES || this.st.disk_notified || quiet || !this.due('disk_low')) return
     this.update({ disk_notified: true })
-    this.fire('disk_low')
+    this.fire('disk_low', (st) => (st.disk_notified ? { disk_notified: false } : null))
   }
 
   /** Bridge online, a live beat, the mod expected and silent for longer than MOD_QUIET_MIN. */
@@ -262,6 +314,7 @@ export class HealthWatch {
               : null,
         mod_notified: v?.mod_notified === true,
         disk_notified: v?.disk_notified === true,
+        retry: typeof v?.retry === 'object' && v.retry !== null ? v.retry : {},
       }
     } catch {
       return { ...FRESH }

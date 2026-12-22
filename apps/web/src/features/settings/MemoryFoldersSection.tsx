@@ -1,6 +1,6 @@
-// Settings > Memory folders: which folders of the agent folder the Mac shares as notes (owner, 2026-11-15; before
-// this only `talos-app memory init` in a terminal could set them, and a new user saw nothing). Ticked folders are what is
-// shared; Save sends the owner's signed choice and the Mac checks every name against its own listing. No confirm: it is the
+// Settings > Memory folders: which folders of the agent folder thread sessions may look up notes in (owner, 2026-11-15; before
+// this only `talos-app memory init` in a terminal could set them, and a new user saw nothing). Ticked folders are what the
+// lookup may open; Save sends the owner's signed choice and the Mac checks every name against its own listing. No confirm: it is the
 // owner's own choice. A Mac that is offline means nothing was saved, and this says so.
 import {
   MEMORY_FOLDER_NOTES_MAX,
@@ -18,7 +18,7 @@ import type { SectionProps } from './sections.tsx'
 export const MEMORY_FOLDERS_TEXT = {
   title: 'Memory folders',
   intro:
-    'Pick the folders of your agent folder that your Mac shares as notes. Nothing else in the agent folder is shared.',
+    'Pick the folders of your agent folder where thread sessions may look up notes. Nothing else in the agent folder is opened to that lookup.',
   loading: 'Asking your Mac…',
   offline: "Your Mac is offline, so the folders can't be listed or saved now.",
   notSaved: "Your Mac didn't get this, so nothing was saved. Try again when it's online.",

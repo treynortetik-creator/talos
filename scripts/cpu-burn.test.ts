@@ -168,7 +168,10 @@ describe('cpu-burn.sh: burners never outlive it', () => {
       // each burner stops itself a moment after its own limit
       expect(await until(() => inGroup(g) === 0, scaled(12_000))).toBe(true)
     } finally {
-      spawnSync('kill', ['-KILL', `-${g}`]) // our own group, only if the test failed
+      // Our own group. Not the kill program: Ubuntu's reads `-1234` as -1, which is every process this user owns.
+      try {
+        process.kill(-Number(g), 'SIGKILL')
+      } catch {} // already gone, as it should be
     }
   })
 

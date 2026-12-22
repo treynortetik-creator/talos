@@ -14,7 +14,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const PC = 'Claude needs you to sign in on your PC: use the Talos icon by the clock, Sign in to Claude.'
+const GENERIC = 'Claude needs you to sign in on your computer: open Claude Code there and sign in.'
 
 function mount(features: string[]) {
   vi.stubGlobal(
@@ -50,10 +50,10 @@ function mount(features: string[]) {
 }
 
 describe('the sign-in banner', () => {
-  it('on a PC: says what to do while Main is at signin, and clears when it is not', async () => {
-    const { presence } = mount(['host/windows'])
+  it('on a computer not known yet: says what to do while Main is at signin, and clears when it is not', async () => {
+    const { presence } = mount([])
     presence('signin')
-    await waitFor(() => expect(screen.getByTestId('signin-banner').textContent).toBe(PC))
+    await waitFor(() => expect(screen.getByTestId('signin-banner').textContent).toBe(GENERIC))
     presence('running')
     await waitFor(() => expect(screen.queryByTestId('signin-banner')).toBeNull())
     presence('signin')
@@ -62,15 +62,13 @@ describe('the sign-in banner', () => {
     await waitFor(() => expect(screen.queryByTestId('signin-banner')).toBeNull())
   })
 
-  it('names "your computer" on another host, and says nothing on a Mac (its supervisor sends no state yet)', async () => {
-    const linux = mount(['host/linux'])
-    linux.presence('signin')
-    await waitFor(() =>
-      expect(screen.getByTestId('signin-banner').textContent).toBe(
-        'Claude needs you to sign in on your computer: open Claude Code there and sign in.',
-      ),
-    )
-    cleanup()
+  it("an older bridge's 'windows' or 'linux' reads as an unknown computer, and a Mac says nothing (its supervisor sends no state yet)", async () => {
+    for (const host of ['host/windows', 'host/linux']) {
+      const old = mount([host])
+      old.presence('signin')
+      await waitFor(() => expect(screen.getByTestId('signin-banner').textContent).toBe(GENERIC))
+      cleanup()
+    }
     const mac = mount(['host/mac'])
     mac.presence('signin')
     await new Promise((r) => setTimeout(r, 50))
@@ -78,7 +76,7 @@ describe('the sign-in banner', () => {
   })
 
   it('only from a live bridge, and other states show nothing', async () => {
-    const { presence } = mount(['host/windows'])
+    const { presence } = mount([])
     for (const s of ['waiting', 'starting', 'stopped']) {
       presence(s)
       await new Promise((r) => setTimeout(r, 20))

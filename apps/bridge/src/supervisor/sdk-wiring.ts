@@ -61,6 +61,14 @@ export async function restartAfterSignIn(
   await link.restart(id)
 }
 
+/**
+ * Is this thread closed to a sign-in: archived, deleted or no longer a session of its own (not in the list), or an SDK thread the owner
+ * stopped? A list that cannot be read (null) says nothing.
+ */
+export function closedForSignIn(link: SdkLink, threads: { id: string }[] | null, id: string): boolean {
+  return (threads !== null && !threads.some((t) => t.id === id)) || link.state(id) === 'off'
+}
+
 export function makeSdkLink(): SdkLink {
   let runner: Parameters<SdkLink['bind']>[0] | null = null
   return {
@@ -146,7 +154,9 @@ export function startSdkRunner(d: SdkRunnerPieces) {
     liveElsewhere: () => d.lifecycle()?.liveCount() ?? 0,
     paneHolds: (id) => d.lifecycle()?.holds(id) ?? false,
     audit: d.audit,
-    post: h ? h.facts.post : (thread, text) => d.port().post?.(thread, text) ?? Promise.resolve('unknown'),
+    post: h
+      ? h.facts.post
+      : (thread, text, quiet) => d.port().post?.(thread, text, quiet) ?? Promise.resolve('unknown'),
     clock: d.clock ?? realClock,
     // an ask of a tool the SDK cannot decide alone is the owner's card, raised through the live bridge's hub socket
     hubSock: join(d.home, 'run', 'hub.sock'),

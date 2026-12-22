@@ -3,8 +3,10 @@
 // relay refuses one. And the read marks: a thread read while the socket could not carry it, sent at the next `ready`.
 
 import { type Frame, type FrameOf, type InboxItemT, newUlid, ownValue } from '@talos-app/protocol'
+import { flushDone } from './endNeedsYou.ts'
 import { INBOX_QUEUE, INBOX_SAVE_RETRY_MS } from './socket-constants.ts'
 import type { SocketCtx } from './socket-ctx.ts'
+import { createInboxRefresh } from './socket-inbox-refresh.ts'
 import type { InboxOutcome, InboxPatch } from './socket-types.ts'
 
 export function createSocketInbox(c: SocketCtx) {
@@ -14,7 +16,8 @@ export function createSocketInbox(c: SocketCtx) {
     set((st) => ({
       inbox: st.inbox.map(
         (i): InboxItemT =>
-          i.id === eventId
+          // A change that waits on a state (a read on open) goes onto a row only while it is still in that state.
+          i.id === eventId && !(patch.ifState && i.state !== patch.ifState)
             ? {
                 ...i,
                 ...(patch.state ? { state: patch.state } : {}),
@@ -24,32 +27,7 @@ export function createSocketInbox(c: SocketCtx) {
       ),
     }))
   }
-  let refreshing = false
-  let refreshAgain = false
-  /**
-   * An `inbox.update` named an item this device does not list: restored from Done on another device, after a refresh here
-   * dropped the done row. The frame has only the id and state, so both lists are asked again (#1636). Updates that come
-   * while they are on the way, `done` ones too (the answer may predate them), share one more round.
-   */
-  async function refreshUnlisted(state: InboxItemT['state'] | undefined) {
-    // Finished (or only re-prioritised) and not listed: nothing to show, unless the tab counts hold rows this device never
-    // listed (offsets from the relay's counts): then the change moved one of them, and only the relay knows which.
-    if ((state === 'done' || state === undefined) && !refreshing) {
-      const o = store.getState().inboxCountOffsets
-      if (!o || (o.priority === 0 && o.other === 0)) return
-    }
-    refreshAgain = true
-    if (refreshing) return
-    refreshing = true
-    while (refreshAgain && !c.closed) {
-      refreshAgain = false
-      try {
-        await c.client.api.inbox('priority')
-        await c.client.api.inbox('other')
-      } catch {} // the next inbox load corrects it
-    }
-    refreshing = false
-  }
+  const refreshUnlisted = createInboxRefresh(c)
   /**
    * Saves the queue so a change made offline survives a closed tab. A save the storage refuses is not forgotten: the queue
    * stays in memory (it is what is sent), and the save is tried again on the next change and on a timer until it lands.
@@ -96,6 +74,7 @@ export function createSocketInbox(c: SocketCtx) {
           ts: new Date(now()).toISOString(),
           event_id: eventId,
           ...(patch.state ? { state: patch.state } : {}),
+          ...(patch.ifState ? { if_state: patch.ifState } : {}),
           ...(patch.snoozeUntil ? { snooze_until: patch.snoozeUntil } : {}),
         }),
       )
@@ -241,6 +220,7 @@ export function createSocketInbox(c: SocketCtx) {
     if (!c.canSend() || !store.getState().devicePinned) return
     for (const [threadId, q] of c.readQueue) c.send({ type: 'thread.read', thread_id: threadId, up_to_seq: q.upTo })
     c.readQueue.clear()
+    flushDone(c)
   }
   /**
    * The owner read `threadId` up to `upTo`, which cleared `cleared` unread here. `known` is the relay's mark for the

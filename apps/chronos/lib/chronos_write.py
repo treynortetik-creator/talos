@@ -613,7 +613,7 @@ def execute(cfg, plan, jobs, via):
 
 
 def delete_files(cfg, jid, jobs):
-    """Archive the job folder under history/deleted/, drop the record, its approval, its pause flag, its trigger state, webhook secret and queue."""
+    """Archive the job folder under history/deleted/, drop the record, its approval, its pause flag, its usage-limit rest, its trigger state, webhook secret and queue."""
     import chronos_triggers as TR
     tdir = os.path.join(cfg["jobs_dir"], jid)
     arch = os.path.join(cfg["history_dir"], "deleted", "%s-%s" % (jid, _stamp()))
@@ -626,7 +626,7 @@ def delete_files(cfg, jid, jobs):
     write_jobs(cfg, [j for j in jobs if j.get("id") != jid])
     if os.path.isdir(tdir):
         shutil.rmtree(tdir)
-    for p in (os.path.join(cfg["paused_dir"], jid), C.approved_path(cfg, jid)):
+    for p in (os.path.join(cfg["paused_dir"], jid), C.approved_path(cfg, jid), C.limit_hold_path(cfg, jid)):
         try:
             os.remove(p)
         except OSError:

@@ -186,6 +186,16 @@ routes.post('/api/auth/login/verify', rate('auth'), csrf, async (c) => {
   const deviceId = DeviceId.safeParse(claimed.device_id)
   const device = deviceId.success ? core.device(deviceId.data) : null
   const eligible = device && !device.revoked && device.credentialId === cred.credentialId ? device : null
+  // The passkey may be deleted (a re-pair, a revoke, a decline), or the device revoked or moved to another passkey, while an
+  // await is pending. Those ended the sessions that exist; a sign-in under way must not make a new one after them. Asked after
+  // the last await on each path, before a session is made or ended.
+  const stillGood = () => {
+    if (!core.credential(cred.credentialId)) return false
+    if (!eligible) return true
+    const d = core.device(eligible.id)
+    return d !== null && !d.revoked && d.credentialId === cred.credentialId
+  }
+  if (!stillGood()) return c.json({ error: 'unauthorized' }, 401)
   // The session that came with this request, read before anything below can end it: a device's first proof ends the
   // device's other sessions as 'replaced', and this one is not among them (it ends as 'signed_in_again' further down).
   const old = sessionFor(state(c), c)
@@ -207,6 +217,7 @@ routes.post('/api/auth/login/verify', rate('auth'), csrf, async (c) => {
           sig: proof.data.sig,
         }))
       if (!good) return c.json({ error: 'device_proof_invalid' }, 401)
+      if (!stillGood()) return c.json({ error: 'unauthorized' }, 401)
       attach = eligible.id
       // The device's first proof also ends every session attached to it without one (a thief's, from the compat path).
       endedUnproven = core.markLoginProven(eligible.id, old?.sessionId) > 0
@@ -302,7 +313,7 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
     if (credentialId !== null && !core.credential(credentialId)) return c.json({ error: 'unauthorized' }, 401)
     // The code may also have been burned or run out during them (as R1-3 on the passkey route).
     if (!core.codeStillClaimed(code.codeId)) return c.json({ error: 'code_invalid' }, 410)
-    core.upsertDevice({
+    const endedByNewPasskey = core.upsertDevice({
       id: b.device.id,
       name: b.device.name,
       pubkeyJwk: b.device.pubkey_jwk,
@@ -315,7 +326,8 @@ routes.post('/api/auth/device/verify', rate('auth'), csrf, sessionAny, async (c)
     // The key that enrolled here (a new one, or an existing one that just proved itself above) counts as proven for sign-in,
     // so a device enrolled after this change cannot be imitated by a sign-in that leaves the proof out. A device with no
     // passkey (a setup-code shell) never signs in with one, so this only matters to browsers.
-    if (core.markLoginProven(b.device.id, sess.sessionId) > 0) services.bus.revalidateApps()
+    const endedByProof = core.markLoginProven(b.device.id, sess.sessionId)
+    if (endedByNewPasskey + endedByProof > 0) services.bus.revalidateApps() // live sockets of ended sessions close now
     enrolled = true
     const now = services.clock.now()
     await services.bus.toBridge(

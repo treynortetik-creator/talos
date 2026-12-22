@@ -1,15 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { useTalos, useTalosClient } from '../../lib/client.ts'
-import {
-  hostSteps,
-  LINUX_PAIR,
-  MAC_APP_CONNECT,
-  MAC_PHONE_LINK,
-  PAIR_WAYS,
-  PC_PAIR,
-  useHost,
-} from '../../lib/hostWords.ts'
+import { hostSteps, MAC_APP_CONNECT, MAC_PHONE_LINK, PAIR_WAYS, useHost } from '../../lib/hostWords.ts'
 import { HttpError } from '../../lib/http.ts'
 import { getShell, inShell } from '../../lib/native/shell.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
@@ -101,16 +93,12 @@ export function LoginPage() {
           <>
             {macApp ? (
               <p className="m-0 text-text-2">{MAC_APP_CONNECT}</p>
-            ) : host === 'windows' ? (
-              <p className="m-0 text-text-2">This app signs in with a setup link from your PC. {PC_PAIR}</p>
-            ) : host === null ? (
+            ) : host === 'mac' ? (
+              <p className="m-0 text-text-2">This app signs in with a setup link from your Mac. {MAC_PHONE_LINK}</p>
+            ) : (
               <p className="m-0 text-text-2">
                 This app signs in with a setup link from your computer: {PAIR_WAYS}. Then paste the link here.
               </p>
-            ) : host === 'linux' ? (
-              <p className="m-0 text-text-2">{LINUX_PAIR}</p>
-            ) : (
-              <p className="m-0 text-text-2">This app signs in with a setup link from your Mac. {MAC_PHONE_LINK}</p>
             )}
             <Link to="/enroll" className="w-full">
               <Button className="w-full" tabIndex={-1}>

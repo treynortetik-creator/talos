@@ -1,6 +1,7 @@
 // K9c: the theme card in the app. The preview shows the draft on a sample inside the card only; Apply and Keep current are
 // the ordinary card buttons; a crafted draft cannot put anything but typed token values into style; the applied theme
 // arrives through the config, survives a reload, and Default theme and ?theme=default take it away.
+
 import { bindingFrom, Card, configCardCandidate, payloadHash, STOCK_THEMES } from '@talos-app/protocol'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -11,6 +12,7 @@ import { ThemeSync } from '../../src/features/settings/ThemeSync.tsx'
 import { ClientProvider } from '../../src/lib/client.ts'
 import { createFakeClient } from '../../src/lib/fakeClient.ts'
 import { getStockTheme, pickStockTheme, resetThemeFromUrl, setStockTheme } from '../../src/lib/theme.ts'
+import { armed } from '../helpers/arm.ts'
 import { renderWith, setup } from './helpers.tsx'
 
 const paper = STOCK_THEMES.find((t) => t.name === 'paper') as (typeof STOCK_THEMES)[number]
@@ -55,7 +57,7 @@ describe('the theme preview card', () => {
     expect(screen.getByRole('button', { name: 'Apply' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Keep current' })).toBeTruthy()
     expect(accent()).toBe('')
-    await userEvent.click(screen.getByRole('button', { name: 'Dark' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Dark' })))
     expect(sample.style.getPropertyValue('--bg')).toBe(dusk.dark['--bg'])
   })
 
@@ -65,7 +67,7 @@ describe('the theme preview card', () => {
     const resolve = vi.spyOn(s, 'resolveCard')
     const patch = vi.spyOn(s, 'patchConfig')
     renderWith(<CardView card={card} threadName="General" />, s)
-    await userEvent.click(await screen.findByRole('button', { name: 'Keep current' }))
+    await userEvent.click(armed(await screen.findByRole('button', { name: 'Keep current' })))
     await waitFor(() => expect(resolve).toHaveBeenCalledWith(card.id, expect.objectContaining({ action: 'kill' })))
     expect(patch).not.toHaveBeenCalled()
     expect(accent()).toBe('')
@@ -126,7 +128,7 @@ describe('the applied custom theme', () => {
   it('Default theme button writes theme null and restores talos', async () => {
     const { client, patch } = mount(dusk)
     await waitFor(() => expect(accent()).toBe('#7a1fa2'))
-    await userEvent.click(screen.getByRole('button', { name: 'Default theme' }))
+    await userEvent.click(armed(screen.getByRole('button', { name: 'Default theme' })))
     await waitFor(() => expect(patch).toHaveBeenCalledWith({ theme: null }))
     expect(accent()).toBe('')
     await waitFor(() => expect(client.store.getState().config?.theme).toBeUndefined())

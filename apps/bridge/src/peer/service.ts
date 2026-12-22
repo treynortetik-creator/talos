@@ -279,11 +279,18 @@ export class PeerService {
     type: PeerLabelT | undefined,
     label: string,
     thread = defaultThreadRef(this.ctx),
-  ): Promise<void> {
+  ): Promise<boolean> {
     try {
-      await postSystemNotice(this.ctx, text, { silent: true, thread, handoff: { label, type: type ?? 'TASK' } })
+      await postSystemNotice(this.ctx, text, {
+        silent: true,
+        thread,
+        handoff: { label, type: type ?? 'TASK' },
+        throwIfUnsent: true, // a row the outbox refused was not posted: a retry posts it
+      })
+      return true
     } catch (e) {
       this.ctx.log.warn('peer row not posted', { error: (e as Error).message })
+      return false
     }
   }
 

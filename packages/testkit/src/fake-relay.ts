@@ -37,6 +37,7 @@ import { RelayHttp } from './fake-relay-http.ts'
 import { FakePeers } from './fake-relay-peers.ts'
 import {
   appReadyFeatures,
+  appReadyState,
   BRIDGE_DURABLE,
   BRIDGE_STORED,
   BRIDGE_TO_APPS,
@@ -85,6 +86,8 @@ export class FakeRelay {
   readonly host: string
   seq = 0
   config: AgentConfigT
+  /** The last synced config as the bridge sent it; `ready` carries it, as the real relay's does. */
+  private sentConfig: AgentConfigT | null = null
   /** The key pair the relay trusts for the bridge. Pass it to FakeBridge / the bridge under test. */
   bridgeKey!: BridgeKeyPair
   private server!: Server
@@ -625,7 +628,10 @@ export class FakeRelay {
       const seq = (out.relay as { seq: number }).seq
       this.seenBridgeIds.set(frame.id, seq)
       reack(seq)
-      if (frame.type === 'config.sync') this.config = frame.config
+      if (frame.type === 'config.sync') {
+        this.config = frame.config
+        this.sentConfig = raw.config as AgentConfigT
+      }
     }
     if (frame.type === 'card.create') this.cards.put(frame.card)
     // The Mac's card.update is the card's new state on the relay (core/hub.ts setCardState), so a later tap meets it.
@@ -656,16 +662,7 @@ export class FakeRelay {
   private appReady(full: boolean, helloFeatures: readonly string[]) {
     return this.ready({
       ...appReadyFeatures(this.opts, helloFeatures, full),
-      ...(full
-        ? {
-            agent_config: this.config,
-            threads: this.config.threads,
-            open_cards: [],
-            unread: {},
-            statuses: [],
-            ...(this.lastAgents ? { session_agents: this.lastAgents } : {}),
-          }
-        : {}),
+      ...(full ? appReadyState(this.config, this.sentConfig, this.lastAgents) : {}),
     })
   }
 
@@ -917,11 +914,8 @@ export class FakeRelay {
           if (e.type === 'reply' && !e.silent && msg?.thread_id === frame.thread_id && msg.author !== 'owner')
             last = Math.max(last, seq)
         }
-        const out = mkFrame('thread.unread', {
-          thread_id: frame.thread_id,
-          ...(last > 0 ? { up_to_seq: last - 1 } : {}),
-          count: 1,
-        })
+        const mark = last > 0 ? { up_to_seq: last - 1 } : {}
+        const out = mkFrame('thread.unread', { thread_id: frame.thread_id, ...mark, count: 1 })
         for (const a of this.receivers('thread.unread')) this.sendTo(a, 'to_app', out)
         return
       }
@@ -949,6 +943,7 @@ export class FakeRelay {
         if (!this.bridgeConnected) return this.error(ws, 'to_app', 'mac_offline', 'your Mac is offline', frame.id)
         this.readRefs.set(frame.id, ws) // the Mac's refusal (unsigned, forged, replayed) goes back to this socket
         return void this.sendToBridge(raw, { durable: false })
+      case 'thread.done': // this relay keeps no statuses, so there is no needs_you to end: taken, and nothing is answered
       case 'visibility':
       case 'hello':
       case 'pong':

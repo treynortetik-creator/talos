@@ -31,7 +31,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { AGENTS_MD_DIFF_MAX, AGENTS_MD_MAX_BYTES, AGENTS_MD_WORDING, type FrameOf, lineDiff } from '@talos-app/protocol'
-import { openResolvedNoFollow } from '../safe-open.ts'
+import { openLooked, openResolvedNoFollow } from '../safe-open.ts'
 import { ReadError } from '../v2-seams.ts'
 
 export const AGENTS_MD = 'AGENTS.md'
@@ -241,8 +241,9 @@ function current(path: string): Current {
   if (st.isSymbolicLink()) throw new ReadError('bad_frame', AGENTS_MD_WORDING.link)
   if (!st.isFile()) throw new ReadError('bad_frame', AGENTS_MD_WORDING.refused)
   let fd: number
+  let oneName: boolean
   try {
-    fd = openResolvedNoFollow(path, constants.O_NONBLOCK)
+    ;({ fd, oneName } = openLooked(path, () => openResolvedNoFollow(path, constants.O_NONBLOCK)))
   } catch (e) {
     if (code(e) === 'ENOENT') return { exists: false } // gone between the look and the open
     throw new ReadError('bad_frame', AGENTS_MD_WORDING.refused)
@@ -250,7 +251,8 @@ function current(path: string): Current {
   try {
     const h = fstatSync(fd)
     // a second name for this file elsewhere would let a save here write a file outside the folder
-    if (!h.isFile() || h.nlink !== 1) throw new ReadError('bad_frame', AGENTS_MD_WORDING.refused)
+    // `oneName`: nor a second name that was taken away again after the open (safe-open.ts)
+    if (!h.isFile() || h.nlink !== 1 || !oneName) throw new ReadError('bad_frame', AGENTS_MD_WORDING.refused)
     if (h.size > AGENTS_MD_MAX_BYTES) return { exists: true, tooLarge: true }
     const bytes = readFileSync(fd)
     if (bytes.length > AGENTS_MD_MAX_BYTES) return { exists: true, tooLarge: true }

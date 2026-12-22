@@ -160,34 +160,6 @@ describe('the parts of check that run on another machine, and the Linux report j
     ])
   })
 
-  // The WSL distro's tests (scripts/windows-distro.test.ts) are off the push lanes (owner, 11-25: Windows and Linux are back-burner,
-  // Mac first): the Vitest config leaves them out unless TALOS_LINUX_LANE=1, which Titan's Linux check, Hestia's linux job, the
-  // nightly and every --full run (a dispatch) set. So Lemnos's check, the gate's tests and a plain `pnpm test` do not run them.
-  it('the WSL distro tests are off the push lanes: the Vitest config leaves them out, unless TALOS_LINUX_LANE=1', () => {
-    const listed = (lane: string) => {
-      const out = spawnSync('pnpm', ['exec', 'vitest', 'list', '--filesOnly', '--project', 'scripts'], {
-        cwd: join(here, '..'),
-        encoding: 'utf8',
-        env: {
-          ...process.env,
-          VITEST: '',
-          VITEST_MODE: '',
-          VITEST_POOL_ID: '',
-          VITEST_WORKER_ID: '',
-          NODE_ENV: '',
-          TALOS_LINUX_LANE: lane,
-          TALOS_VITEST_SKIP: '',
-        },
-      })
-      expect(out.status, out.stderr).toBe(0)
-      return out.stdout.split('\n').map((l) => l.replace(/^\[[^\]]*\] /, '').trim())
-    }
-    const push = listed('')
-    expect(push).toContain('scripts/heavy-lock.test.ts') // the rest of the project is there
-    expect(push).not.toContain('scripts/windows-distro.test.ts')
-    expect(listed('1')).toContain('scripts/windows-distro.test.ts')
-  })
-
   it('check runs the root suite with TALOS_LINUX_LANE on Linux (Titan), in the nightly and on --full; never on a Mac push', async () => {
     const pnpm = 'echo "pnpm $* LANE=${TALOS_LINUX_LANE:-}" >> "$CALLS"'
     const lane = async (args: string[], extra: Record<string, string>, tools: Record<string, string> = {}) => {

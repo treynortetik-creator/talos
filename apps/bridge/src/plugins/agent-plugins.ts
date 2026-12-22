@@ -13,8 +13,8 @@
 // headersHelper) asks for confirmation unless given `-y`, which is passed only for those, and the card's "Runs:" line shows it. A stdio server's `command` is not one: no flag.
 //
 // The card says, before the tick, the exact command, which hook events the plugin carries and, for a PermissionRequest or PreToolUse hook, or one whose hooks cannot
-// be read, "This plugin can approve tool calls without asking your phone." One tick; no second box; a warning, not a refusal. On a Talos distro (the kit is root's)
-// nothing is installed from the phone. Installs run one at a time, and a plugin whose card was tapped and is still installing counts as pending.
+// be read, "This plugin can approve tool calls without asking your phone." One tick; no second box; a warning, not a refusal.
+// Installs run one at a time, and a plugin whose card was tapped and is still installing counts as pending.
 import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -36,7 +36,7 @@ import type { LedgerRow } from '../cards-ledger.ts'
 import { resolveClaude } from '../claude-path.ts'
 import { type BridgeContext, defaultThreadRef } from '../context.ts'
 import { type ExecResult, runArgv } from '../exec.ts'
-import { cardCreateFrame, cardUpdateFrame } from '../frames-out.ts'
+import { cardCreateFrame, cardUpdateFrame, configSyncFrame } from '../frames-out.ts'
 import {
   approvesToolCalls,
   marketplaceInfo,
@@ -45,7 +45,6 @@ import {
   pluginServerDefs,
   pluginSource,
 } from '../supervisor/plugin-hooks.ts'
-import { kitAnchor } from '../supervisor/rooted-kit.ts'
 import { pluginServers, readInstalledPlugins } from '../supervisor/worker-mcp.ts'
 import { isChannelPluginKey } from '../supervisor/worker-plugins.ts'
 import { assertFrameFits } from '../transport.ts'
@@ -84,8 +83,6 @@ export type AddResult = { ok: boolean; text: string; cardId?: string }
 export type PluginDeps = {
   /** Main's Claude config folder, and whether Main sets CLAUDE_CONFIG_DIR (the install is told the folder only then). */
   claudeDir: () => Promise<MainDir>
-  /** True on a Talos distro (the kit is root's): nothing is installed from the phone there. */
-  rooted: () => boolean
   /** `claude` on this computer's PATH, or undefined. */
   claudeBin: () => string | undefined
   run: (argv: string[], env: Record<string, string>, timeoutMs: number) => Promise<ExecResult>
@@ -144,10 +141,6 @@ const acceptFor = (add: { mode: string; commands?: string[] }): '-y' | undefined
 export function defaultPluginDeps(dirs: MainClaudeDir = mainClaudeDirs): PluginDeps {
   return {
     claudeDir: () => dirs.resolve(),
-    rooted: () => {
-      const a = kitAnchor()
-      return !('mode' in a) || a.mode !== 'home'
-    },
     claudeBin: () => resolveClaude(process.env.PATH, undefined, process.env.HOME ?? homedir()), // the installer's ~/.local/bin too (#1822)
     // its own process group, so a timeout takes the whole install down, not only its first process
     run: (argv, env, ms) => runArgv(argv, ms, env, true),
@@ -277,7 +270,6 @@ export class AgentPlugins {
       thread = { id: t.id, name: t.name }
     }
     const key = `${plugin}@${marketplace}`
-    if (deps.rooted()) return { ok: false, text: W.rooted }
     const bin = deps.claudeBin()
     if (!bin) return { ok: false, text: W.noClaude }
     const main = await deps.claudeDir()
@@ -441,7 +433,6 @@ export class AgentPlugins {
     if (!PLUGIN_NAME.test(add.plugin) || !PLUGIN_NAME.test(add.marketplace))
       return this.end(row, false, W.failed(W.badName))
     if (add.thread) return this.installForThread(row, add, key, add.thread)
-    if (deps.rooted()) return this.end(row, false, W.rooted)
     const bin = deps.claudeBin()
     if (!bin) return this.end(row, false, W.noClaude)
     const main = await deps.claudeDir()
@@ -537,7 +528,6 @@ export class AgentPlugins {
     thread: { id: string; name: string },
   ): Promise<void> {
     const { ctx, deps } = this
-    if (deps.rooted()) return this.end(row, false, W.rooted)
     const bin = deps.claudeBin()
     if (!bin) return this.end(row, false, W.noClaude)
     const main = await deps.claudeDir()
@@ -604,7 +594,14 @@ export class AgentPlugins {
       const r = resolveConfigChanges([{ path: `threads.${id}.plugins`, value: [...had, key] }], cur)
       if (!r.ok) return { why: r.error }
       const w = ctx.config.applyPatch(cur.rev, agentConfigPatch(r.changes, cur), ctx.clock.now(), { agent: true })
-      if (w.ok) return 'ok'
+      if (w.ok) {
+        // the devices hold the old rev until told: their next settings change would be refused
+        await ctx.transport
+          .sendDurable(configSyncFrame(ctx.clock.now(), w.config))
+          .then(() => ctx.config.markSynced(w.config))
+          .catch((e) => ctx.log.warn('config.sync not sent', { error: (e as Error).message }))
+        return 'ok'
+      }
       if (w.code !== 'config_conflict') return { why: w.message }
     }
     return { why: 'the settings changed while it was being added.' }

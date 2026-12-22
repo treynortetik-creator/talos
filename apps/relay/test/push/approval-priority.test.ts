@@ -127,7 +127,7 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
     expect(x.fake.requests[0]?.body.aps).toMatchObject({ 'interruption-level': 'time-sensitive' })
   })
 
-  it('web push: urgency high and a 24 h TTL for a card, normal and 1 h for everything else', async () => {
+  it('web push: urgency high and a 24 h TTL for a card, 12 h for "the Mac stopped", 1 h for a reply', async () => {
     const spy = vi.spyOn(webpush, 'sendNotification').mockResolvedValue({ statusCode: 201, body: '', headers: {} })
     const transport = createWebPushTransport({ publicKey: 'k', privateKey: 'p', subject: 'mailto:a@example.com' })
     const sub = { endpoint: 'https://push.example/one', keys: { p256dh: 'a', auth: 'b' } }
@@ -135,15 +135,23 @@ describe('D25: card pushes are urgent and keep longer, on both transports', () =
     const card: PushPayloadT = buildPushPayload({ template: 'needs_you', thread_id: 'general', card_id: CARD }, cfg)
     const reply: PushPayloadT = buildPushPayload({ template: 'reply', thread_id: 'general' }, cfg)
     const health: PushPayloadT = buildPushPayload({ template: 'session_stopped' }, cfg)
+    const waiting: PushPayloadT = buildPushPayload({ template: 'messages_waiting' }, cfg)
     await transport.send(sub, card)
     await transport.send(sub, reply)
     await transport.send(sub, health)
+    await transport.send(sub, waiting)
     const opts = spy.mock.calls.map((c) => c[2] as { TTL: number; urgency: string })
     expect(opts.map((o) => [o.urgency, o.TTL])).toEqual([
       ['high', 86_400],
       ['normal', 3600],
-      ['normal', 3600],
+      ['normal', 43_200],
+      ['normal', 43_200],
     ])
+    // "back" replaces "stopped" and rings again; neither wipes the one warning that messages have not arrived
+    const back = buildPushPayload({ template: 'mac_back' }, cfg)
+    expect(back.notification).toMatchObject({ tag: health.notification.tag, renotify: true })
+    expect(waiting.notification.tag).toBeTruthy()
+    expect(waiting.notification.tag).not.toBe(health.notification.tag)
   })
 
   it('a card that dies in 30 minutes is not kept for 24 h: the push never outlives it, on both transports', async () => {

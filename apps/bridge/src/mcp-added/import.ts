@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import {
   MCP_ADDED_CANDIDATES_MAX,
   MCP_ADDED_WORDING,
+  McpAddedCallbackPort,
   type McpAddedCandidateT,
   McpAddedServer,
   type McpAddedServerT,
@@ -42,6 +43,13 @@ function variables(record: unknown, toEnter: string[]): Record<string, string> {
   return out
 }
 
+/** The redirect port a web address server was set up with (`claude mcp add --callback-port`) comes along; an unusable one is ignored. */
+function withCallbackPort(server: McpAddedServerT, oauth: unknown): McpAddedServerT {
+  if (server.type !== 'http' || !isRecord(oauth)) return server
+  const port = McpAddedCallbackPort.safeParse(oauth.callbackPort)
+  return port.success ? { ...server, oauth: { ...server.oauth, callback_port: port.data } } : server
+}
+
 export type Found = { server: McpAddedServerT; project?: string; toEnter: string[] }
 export type ParsedClaudeJson = { found: Found[]; leftOut: number }
 
@@ -72,7 +80,7 @@ function entry(name: string, e: unknown, project: string | undefined): Found | '
   }
   const ok = McpAddedServer.safeParse(raw)
   if (!ok.success) return 'left_out'
-  return { server: ok.data, ...(project ? { project } : {}), toEnter }
+  return { server: withCallbackPort(ok.data, e.oauth), ...(project ? { project } : {}), toEnter }
 }
 
 function servers(table: unknown, project?: string): Array<Found | 'left_out'> {

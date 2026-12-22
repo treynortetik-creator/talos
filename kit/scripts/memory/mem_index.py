@@ -89,7 +89,7 @@ def trim_log(keep=400):
 _HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.S)
 _WIKILINK_RE = re.compile(r"\[\[[^\]]*\]\]")
 _WORD_RE = re.compile(r"[^\W_]{2,}")
-_TIMELINE_SEP_RE = re.compile(r"^\s*<!--\s*TIMELINE:APPEND-ONLY\s*-->\s*$")   # the wiki's evidence-log separator
+_TIMELINE_SEP_RE = corpus.TIMELINE_SEP_RE   # the wiki's evidence-log separator
 
 
 def _has_words(t):
@@ -112,7 +112,7 @@ def chunk_markdown(text, max_chars=M.MAX_CHARS):
         buf, blen = [], 0
 
     for ln in text.split("\n"):
-        if re.match(r"^#{1,6}\s", ln):
+        if corpus.HEADING_RE.match(ln):
             flush()
             cur = ln.lstrip("#").strip()
             continue

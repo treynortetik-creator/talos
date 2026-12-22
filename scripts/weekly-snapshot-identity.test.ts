@@ -57,3 +57,18 @@ describe('weekly-snapshot.sh: its commit works with no git identity', () => {
     expect(a.git('log', '-1', '--format=%an <%ae>').stdout.trim()).toBe('Alex Owner <alex@example.org>')
   })
 })
+
+describe('weekly-snapshot.sh: a deleted snapshot folder', () => {
+  it('commits the deletion of a tracked wiki folder that is gone from disk', () => {
+    const a = agent({ name: 'Alex Owner', email: 'alex@example.org' })
+    const dir = a.git('rev-parse', '--show-toplevel').stdout.trim()
+    mkdirSync(join(dir, 'wiki'))
+    writeFileSync(join(dir, 'wiki', 'topic.md'), 'A topic\n')
+    a.git('add', 'wiki', 'memory')
+    a.git('commit', '-qm', 'initial wiki')
+    rmSync(join(dir, 'wiki'), { recursive: true })
+    const r = a.snapshot()
+    expect(r.status, r.stdout + r.stderr).toBe(0)
+    expect(a.git('ls-tree', '-r', '--name-only', 'HEAD', 'wiki').stdout.trim(), r.stdout).toBe('')
+  })
+})

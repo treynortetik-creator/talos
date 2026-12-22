@@ -53,6 +53,7 @@ const SPEC_ROUTES = [
   'POST /hook/:integration/:connection_id',
   'POST /hook/:integration/:connection_id/claim',
   'POST /bridge/post',
+  'POST /bridge/restart',
   'PUT /bridge/media/:id',
   'GET /bridge/media/:id',
   'GET /bridge/raw/:event_id',

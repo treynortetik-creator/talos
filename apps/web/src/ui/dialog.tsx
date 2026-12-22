@@ -23,7 +23,7 @@ export function DialogContent({
       />
       <DialogPrimitive.Content
         className={cn(
-          'fixed top-1/2 left-1/2 w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 rounded-card border border-line bg-surface p-6 text-text focus-visible:outline-2 focus-visible:outline-focus',
+          'fixed top-1/2 left-1/2 max-h-[calc(100dvh-1rem)] w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-card border border-line bg-surface p-6 text-text focus-visible:outline-2 focus-visible:outline-focus',
           OVERLAY_LAYER,
           className,
         )}

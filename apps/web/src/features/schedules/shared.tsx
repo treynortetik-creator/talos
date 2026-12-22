@@ -6,7 +6,9 @@ import { useTalos } from '../../lib/client.ts'
 import { cn } from '../../ui/cn.ts'
 import { Mascot } from '../../ui/Mascot.tsx'
 import { useNow } from '../cards/util.ts'
+import { whenOnBoth } from './clocks.ts'
 import { type RowStatus, rowStatus, type Tone, timeOnDay, whenLabel, zoneSuffix } from './logic.ts'
+import { deviceZone } from './zones.ts'
 
 export const TONE: Record<Tone, string> = {
   ok: 'text-ok',
@@ -21,21 +23,24 @@ export const FIELD =
 
 export const CAPS = 'text-xs font-semibold uppercase tracking-[var(--tracking-caps)]'
 
-/** Times in the scheduler's zone, labelled with the zone when it is not the owner's. */
+/** Times in the scheduler's zone, labelled with the zone when this device's clock shows another time. */
 export function useSchedTime(health: SchedulerHealthT | null) {
   const ownerTz = useTalos((s) => s.config?.timezone)
   const macOnline = useTalos((s) => s.presence.bridge_online)
   const now = useNow(30_000)
+  const hereTz = deviceZone()
   const tz = health?.tz ?? ownerTz ?? 'UTC'
   return {
     now,
     tz,
     macOnline,
-    ownerTz,
+    hereTz,
     // a past time names its day when it is not today (the offline banner over a weeks-old list, a run's time)
-    time: (iso: string) => `${timeOnDay(iso, now, tz)}${zoneSuffix(iso, tz, ownerTz)}`,
-    when: (iso: string) => `${whenLabel(iso, now, tz)}${zoneSuffix(iso, tz, ownerTz)}`,
-    status: (s: ScheduleT): RowStatus => rowStatus(s, { nowMs: now, tz, macOnline, ownerTz }),
+    time: (iso: string) => `${timeOnDay(iso, now, tz)}${zoneSuffix(iso, tz, hereTz)}`,
+    when: (iso: string) => `${whenLabel(iso, now, tz)}${zoneSuffix(iso, tz, hereTz)}`,
+    /** A coming run on a job's own page, where there is room for the time on both clocks. */
+    whenBoth: (iso: string) => whenOnBoth(iso, now, tz, hereTz),
+    status: (s: ScheduleT): RowStatus => rowStatus(s, { nowMs: now, tz, macOnline, deviceTz: hereTz }),
   }
 }
 

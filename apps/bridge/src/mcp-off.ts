@@ -81,18 +81,3 @@ export function withMcpOff(denied: readonly unknown[], names: readonly string[])
     if (!out.some((d) => (d as { serverName?: unknown } | null)?.serverName === n)) out.push({ serverName: n })
   return out
 }
-
-const LAUNCHED = new WeakMap<object, readonly string[]>()
-
-/**
- * The names the session's query was launched with switched off (mcp-off.json then), kept per session. Another session's `/mcp enable` takes
- * a name out of the shared file, but this session never started that server: it stays listed (Off, or Starting once enabled) until it restarts.
- * Read on the first call for the session; the runner calls it right after launch so the first call is that of the launch.
- */
-export function launchOffOf(session: object, home: string | undefined): readonly string[] {
-  const have = LAUNCHED.get(session)
-  if (have) return have
-  const names = home ? readMcpOff(home) : []
-  LAUNCHED.set(session, names)
-  return names
-}

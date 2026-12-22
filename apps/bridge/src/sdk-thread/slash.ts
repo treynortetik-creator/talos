@@ -4,8 +4,8 @@
 // does not list (the CLI answers it in its own words). Only a sign-out is refused. Nothing is dropped without an answer.
 // The command list is the SDK's own (`supportedCommands()`, else the names the init message gave), never a list kept here.
 import { typedCommandLine, WORKER_MCP_APP } from '@talos-app/protocol'
-import { launchOffOf, validMcpOffName } from '../mcp-off.ts'
-import { startingOf, withOffServers } from '../mcp-off-list.ts'
+import { validMcpOffName } from '../mcp-off.ts'
+import { launchOffOf, startingOf, withOffServers } from '../mcp-off-list.ts'
 import { writeThreadNeeds } from '../session/mcp-signin-needs.ts'
 import { isSlashCommand, resolveMessageDispatch, type ThreadProjection } from './command-policy.ts'
 import { CONTEXT_ASK_MS } from './context-meter.ts'

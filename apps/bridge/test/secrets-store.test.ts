@@ -119,6 +119,23 @@ describe('macos_keychain (against a spawn spy)', () => {
     )
     expect(JSON.stringify(s.calls)).not.toContain('s3cr3t')
   })
+  it('setIfAbsent is one add without -U: 45 means the item is there, any other failure throws', async () => {
+    const answering = (code: number) => spy(() => ({ code }))
+    const fresh = answering(0)
+    expect(await macosKeychainStore(fresh.spawn).setIfAbsent?.('svc', 'acct', SECRET)).toBe(true)
+    expect(fresh.calls.map((c) => c.argv.slice(1))).toEqual([['-i']])
+    expect(fresh.calls[0]?.stdin).toBe(`add-generic-password -s svc -a acct -w ${encodeValue(SECRET)}\n`)
+    expect(await macosKeychainStore(answering(45).spawn).setIfAbsent?.('svc', 'acct', SECRET)).toBe(false)
+    for (const code of [36, 1, -1])
+      await expect(macosKeychainStore(answering(code).spawn).setIfAbsent?.('svc', 'acct', 'x')).rejects.toMatchObject({
+        code: 'unavailable',
+      })
+    const never = spy()
+    const k = macosKeychainStore(never.spawn)
+    await expect(k.setIfAbsent?.('svc', 'a b', 'x')).rejects.toMatchObject({ code: 'bad_account' })
+    await expect(k.setIfAbsent?.('svc', 'acct', 'x'.repeat(4000))).rejects.toMatchObject({ code: 'unavailable' })
+    expect(never.calls.length).toBe(0)
+  })
   it('never replaces an item that is not ours, or one it cannot read', async () => {
     const theirs = spy(({ argv }) => (argv[1] === 'find-generic-password' ? { stdout: 'someone-else\n' } : {}))
     await expect(macosKeychainStore(theirs.spawn).set('svc', 'acct', 'x')).rejects.toMatchObject({ code: 'not_ours' })

@@ -23,6 +23,7 @@ import {
 } from './client.ts'
 import { type ConnectionMeta, createMetaStore } from './connectionMeta.ts'
 import { createHttp } from './http.ts'
+import type { BlockedWatch } from './socket-blocked.ts'
 import { DIAL_GIVE_UP_MS, HANDSHAKE_GIVE_UP_MS, INBOX_ANSWER_GRACE_MS, WAKE_PROBE_MS } from './socket-constants.ts'
 import { netKey } from './socket-network.ts'
 import type {
@@ -156,6 +157,8 @@ export type SocketCtx = {
    * is pinned) unless the relay's mark has moved since; the relay's count in that `ready` predates them.
    */
   readQueue: Map<string, { upTo: number; cleared: number; known?: number }>
+  /** Threads marked done while the socket could not carry it: the `since` of the `needs_you` it was made on. Sent as `readQueue` is. */
+  doneQueue: Map<string, string>
   /** Per thread, the seqs of the rows this device counted (or would count) as unread, for a read mark that stops short. */
   unreadSeqs: Map<string, Set<number>>
   flushing: boolean
@@ -202,6 +205,8 @@ export type SocketCtx = {
   lastEagerDialAt: number
   /** When the current socket was dialled (ms): a dial that is still not up after the probe window is replaced on a trigger. */
   dialAt: number
+  /** Finds out whether this network blocks only the live connection (socket-blocked.ts). */
+  blocked: BlockedWatch
   inboxAnswerGraceMs: number
   /** Ends the inbox changes' wait on sockets let go of (client.close()). */
   inboxForget: () => void
@@ -427,6 +432,7 @@ export function createSocketCtx(opts: SocketClientOptions): SocketCtx {
     inboxSettledIds: new Set(),
     inboxBefore: new Map(),
     readQueue: new Map(),
+    doneQueue: new Map(),
     unreadSeqs: new Map(),
     flushing: false,
     flushAgain: false,

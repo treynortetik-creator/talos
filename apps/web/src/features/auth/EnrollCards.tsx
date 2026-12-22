@@ -4,7 +4,7 @@
 
 import type { Host } from '@talos-app/protocol'
 import { useEffect, useState } from 'react'
-import { LINUX_CONFIRM_STEP, MAC_APP_CONNECT } from '../../lib/hostWords.ts'
+import { MAC_APP_CONNECT } from '../../lib/hostWords.ts'
 import { askNewPairCode, canAskNewPairCode } from '../../lib/native/newPairCode.ts'
 import { Button } from '../../ui/index.ts'
 import { Mascot, type MascotState } from '../../ui/Mascot.tsx'
@@ -24,7 +24,7 @@ export function Card({ mascot, title, children }: { mascot: MascotState; title: 
 type DeadEnd = { kind: 'timeout'; words: string[] } | { kind: 'denied' } | { kind: 'expired' }
 
 export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean; onPaste: () => void }) {
-  const { macApp, host } = p
+  const { macApp } = p
   const canRestart = macApp && canAskNewPairCode()
   // "Start again" says it is asking; if no new code arrives the button comes back. A new code replaces this screen, so it needs no reset.
   const [asked, setAsked] = useState(false)
@@ -74,11 +74,10 @@ export function EnrollDeadEnd(p: DeadEnd & { host: Host | null; macApp: boolean;
         ) : (
           <>
             <ol className="m-0 w-full list-decimal pl-6 text-left text-text-2">
-              <li>{host === 'linux' ? LINUX_CONFIRM_STEP : 'On your computer, start pairing again for a new link.'}</li>
+              <li>On your computer, start pairing again for a new link.</li>
               <li>
-                If your computer is asleep or Talos is not running there, wake it and start Talos (on Windows: open
-                Talos from its icon by the clock and choose <strong>Start Talos</strong>), then pair again for a new
-                link.
+                If your computer is asleep or Talos is not running there, wake it and start Talos, then pair again for a
+                new link.
               </li>
             </ol>
             <Button variant="outline" className="w-full" onClick={p.onPaste}>

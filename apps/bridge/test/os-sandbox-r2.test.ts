@@ -212,7 +212,7 @@ describe('R1-2 (refuse): a hook, status line or stdio MCP server from a project,
       talosHome: w.home,
       userHome: w.userHome,
       folder: w.folder,
-      platform: 'linux',
+      platform: 'darwin',
       trusted: null, // only the session folder rules are under test
     })
     expect(p.sandbox.filesystem.denyWrite.some((x) => x.includes('node_modules') || x.includes('__pycache__'))).toBe(
@@ -424,7 +424,7 @@ describe('R2-1: settings and arguments that make folders writable inside the loc
   })
   test('~/Library/LaunchAgents and the kit release are denied for writing, even when missing', () => {
     const w = world()
-    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'linux' })
+    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'darwin' })
     expect(p.sandbox.filesystem.denyWrite).toContain(join(w.userHome, 'Library', 'LaunchAgents'))
     expect(p.sandbox.filesystem.denyWrite).toContain(w.kit)
   })
@@ -433,7 +433,7 @@ describe('R2-1: settings and arguments that make folders writable inside the loc
 describe('R2-3: autoAllowBashIfSandboxed', () => {
   test('our block says false; a true in a loaded level refuses, a false starts', () => {
     const w = world()
-    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'linux' })
+    const p = osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder: w.folder, platform: 'darwin' })
     expect(p.sandbox.autoAllowBashIfSandboxed).toBe(false)
     expect(refusal(world({ user: { sandbox: { autoAllowBashIfSandboxed: true } } }).start())).toContain(
       'sets sandbox.autoAllowBashIfSandboxed',
@@ -521,7 +521,7 @@ describe('what the lock denies for writing around bun', () => {
       talosHome: w.home,
       userHome: w.userHome,
       folder: w.folder,
-      platform: 'linux',
+      platform: 'darwin',
       trusted: { bun: process.execPath, bridgeDir: join(clone, 'apps', 'bridge') },
     })
     const deny = p.sandbox.filesystem.denyWrite
@@ -532,7 +532,7 @@ describe('what the lock denies for writing around bun', () => {
       talosHome: w.home,
       userHome: w.userHome,
       folder: w.folder,
-      platform: 'linux',
+      platform: 'darwin',
       trusted: null,
     })
     expect(none.sandbox.filesystem.denyWrite).not.toContain(clone)

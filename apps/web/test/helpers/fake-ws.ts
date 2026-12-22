@@ -1,10 +1,10 @@
 // A WebSocket the test drives by hand, for timing tests under vitest's fake timers: nothing opens, answers or closes
 // unless the test says so, so a dead link (no pong, no close event) is a socket the test simply leaves alone. It refuses
 // what a browser refuses: `send` on a socket that is still connecting throws, and a closing or closed socket carries nothing.
-import { readFileSync } from 'node:fs'
+import readyFixture from '@talos-app/protocol/fixtures/frames/ready.json'
 import { mkFrame } from '@talos-app/testkit'
 
-const READY = readFileSync(new URL('../../../../packages/protocol/fixtures/frames/ready.json', import.meta.url), 'utf8')
+const READY = JSON.stringify(readyFixture)
 
 export type SentFrame = Record<string, unknown> & { type: string }
 

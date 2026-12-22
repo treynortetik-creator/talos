@@ -446,6 +446,32 @@ describe('a notification action is real use of the phone', () => {
 })
 
 describe('Reply from a notification', () => {
+  it('ends the needs_you the agent set in that thread; the same tap again does not end one set after it', async () => {
+    const w = await world()
+    const grant = await registerGrant(w)
+    const app = await w.k.connectedApp({ deviceKey: w.dev as DeviceKey })
+    const bridge = await bridgeFor(w)
+    const ask = () =>
+      bridge.send({
+        type: 'status',
+        thread_id: 'general',
+        state: 'needs_you',
+        since: new Date(w.clock.now()).toISOString(),
+      })
+    const stateNow = () => w.r.runtime.store.getStatus('general')?.state
+    ask()
+    await app.expectFrame('status', (f) => f.state === 'needs_you')
+    const frame = await tapBody(w, grant, { a: 'reply', thread_id: 'general', text: 'on my way' })
+    expect((await sendTap(w, frame)).status).toBe(200)
+    await app.expectFrame('status', (f) => f.state === 'idle' && f.thread_id === 'general')
+    expect(stateNow()).toBe('idle')
+    const mark = app.rec.frames.length
+    ask()
+    await app.expectFrame('status', (f) => f.state === 'needs_you', { since: mark })
+    expect(await (await sendTap(w, frame)).json()).toEqual({ ok: true, duplicate: true })
+    expect(stateNow()).toBe('needs_you')
+  })
+
   it('while the Mac is asleep: answered ok, queued, shown to the app on catch-up, and the Mac later gets it stamped at the tap', async () => {
     const w = await world()
     const grant = await registerGrant(w)

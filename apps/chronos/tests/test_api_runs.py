@@ -4,6 +4,7 @@ Every case goes through the real `chronos api` CLI against a throwaway home with
 import datetime
 import os
 import sys
+import time
 import unittest
 import warnings
 
@@ -83,6 +84,34 @@ class Claims(Base):
         result = sched(self.e, "morning", now=DS + "T12:00")
         self.assertEqual(result["today"], "missed")
         self.assertIsNone(result["last_run"])
+
+    def rest(self, jid, days=3):
+        C.write_limit_hold(self.e.cfg, jid, time.time() + days * 86400)
+        return C.limit_hold_path(self.e.cfg, jid)
+
+    def test_a_recreated_job_does_not_inherit_the_usage_limit_rest(self):
+        change = create_change("news", when={"type": "daily", "time": "07:30"}, runner="headless")
+        apply_ok(self.e, change, now=DS + "T06:00")
+        hold, other = self.rest("news"), self.rest("news-2")
+        self.assertEqual(self.e.due(DS + "T07:45")[1], [])                    # the rest works while the job that hit the limit is there
+        apply_ok(self.e, {"op": "delete", "id": "news", "base_etag": sched(self.e, "news", now=DS + "T06:00")["etag"]}, now=DS + "T06:00")
+        self.assertFalse(os.path.exists(hold), "a deleted job left its rest behind")
+        apply_ok(self.e, change, now=DS + "T06:00")
+        self.assertEqual(self.e.due(DS + "T07:45")[1], ["news|" + DS])
+        self.assertTrue(os.path.exists(other), "another job's rest went too")
+
+    def test_a_new_job_drops_a_rest_left_under_its_id(self):
+        # left by a delete made before this fix, or written by a run that ended after its job was deleted
+        hold = self.rest("news")
+        apply_ok(self.e, create_change("news", when={"type": "daily", "time": "07:30"}, runner="headless"), now=DS + "T06:00")
+        self.assertFalse(os.path.exists(hold))
+        self.assertEqual(self.e.due(DS + "T07:45")[1], ["news|" + DS])
+
+    def test_an_edit_keeps_the_usage_limit_rest(self):
+        apply_ok(self.e, create_change("news", when={"type": "daily", "time": "07:30"}, runner="headless"), now=DS + "T06:00")
+        hold = self.rest("news")
+        apply_ok(self.e, {"op": "update", "id": "news", "base_etag": sched(self.e, "news", now=DS + "T06:00")["etag"], "set": {"name": "Other"}}, now=DS + "T06:00")
+        self.assertTrue(os.path.exists(hold))
 
     def test_recreated_schedule_can_send_its_own_waiting_notice(self):
         import chronos_runlog as runlog

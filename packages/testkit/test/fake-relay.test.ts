@@ -29,6 +29,27 @@ defineRelayContract('FakeRelay (session header + Origin guard)', fakeRelayHarnes
 defineTwoStageAckContract('FakeRelay', fakeRelayHarness())
 defineTwoStageAckContract('FakeRelay (session guard)', fakeRelayHarness({ authHeaders: true }))
 
+it('FakeRelay: ready carries a synced setting this build does not know, as the real relay does', async () => {
+  const relay = await new FakeRelay().start()
+  const bridge = new FakeBridge({ relayWs: relay.wsBase, key: relay.bridgeKey })
+  const app = new FakeApp({ relayWs: relay.wsBase })
+  try {
+    await bridge.connect()
+    const f = bridge.send({
+      type: 'config.sync',
+      config: { ...relay.config, rev: 2, future_setting: { on: true } },
+      rev: 2,
+    } as never)
+    await bridge.expectFrame('ack', (x) => x.ref === f.id, { direction: 'in' })
+    await app.connect()
+    expect(app.rec.of('ready', 'in')[0]?.agent_config).toMatchObject({ rev: 2, future_setting: { on: true } })
+  } finally {
+    await app.close()
+    await bridge.close()
+    await relay.stop()
+  }
+})
+
 describe('FakeRelay HTTP', () => {
   it('serves /healthz, rejects unsigned bridge requests, and stores bridge media with a sha256 check', async () => {
     const relay = await new FakeRelay().start()

@@ -467,7 +467,6 @@ test/supervisor/main-second-home.test.ts	0.0
 test/supervisor/main-state.test.ts	0.0
 test/supervisor/main.test.ts	5.6
 test/supervisor/notices.test.ts	0.0
-test/supervisor/oauth-token.test.ts	0.0
 test/supervisor/pane-key-guard.test.ts	1.4
 test/supervisor/pane-select.test.ts	0.1
 test/supervisor/path-rule.test.ts	2.0
@@ -478,8 +477,6 @@ test/supervisor/proc-reap.test.ts	0.0
 test/supervisor/project-settings.test.ts	0.9
 test/supervisor/restart-proof.test.ts	0.0
 test/supervisor/restart-wiring.test.ts	0.1
-test/supervisor/rooted-kit.test.ts	3.3
-test/supervisor/rooted-thread-state.test.ts	0.1
 test/supervisor/run-tool-group.test.ts	0.3
 test/supervisor/screen.test.ts	0.0
 test/supervisor/sdk-wiring.test.ts	0.0

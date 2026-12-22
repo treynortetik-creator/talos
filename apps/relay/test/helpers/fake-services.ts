@@ -78,7 +78,14 @@ export class RecordingBus implements Bus {
     const parsed = parseFrame(raw, { direction: 'app_to_relay' })
     if (!parsed.ok) throw new Error(`injectAppFrame: ${parsed.message}`)
     const replies: Record<string, unknown>[] = []
-    const full: AppFrameContext = { socketId: 's1', deviceId: null, raw, reply: (f) => void replies.push(f), ...ctx }
+    const full: AppFrameContext = {
+      socketId: 's1',
+      deviceId: null,
+      raw,
+      reply: (f) => void replies.push(f),
+      skipStore: () => {},
+      ...ctx,
+    }
     for (const h of this.appHandlers.get(parsed.frame.type) ?? []) await h(parsed.frame as never, full)
     return replies
   }

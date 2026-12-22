@@ -4,6 +4,7 @@
 import {
   dateOfRunKey,
   type HealthIssueT,
+  isWakeJobId,
   leadThreadFor,
   runsInSession,
   type SchedulerHealthT,
@@ -100,11 +101,15 @@ export function degraded(this: ScheduleService, err: AdapterError): ScheduleSnap
   return { protocol: 1, health, schedules: base?.schedules ?? [], unreadable: base?.unreadable ?? [], as_of: at }
 }
 
-/** Puts the summaries and late notes the bridge kept (Chronos stores none) onto each job's last run (S6.1). */
+/**
+ * Puts the summaries and late notes the bridge kept (Chronos stores none) onto each job's last run (S6.1), and the wake's own
+ * time onto each wake_me job.
+ */
 export function overlay(this: ScheduleService, snap: ScheduleSnapshotT): ScheduleSnapshotT {
   return {
     ...snap,
-    schedules: snap.schedules.map((s) => {
+    schedules: snap.schedules.map((job) => {
+      const s = isWakeJobId(job.id) ? this.wakeMe.shown(job, snap.health.tz) : job
       const r = s.last_run
       if (!r) return s
       // A run with an id has its own note or none: the day's first note is another run's (a failed rerun would read as that

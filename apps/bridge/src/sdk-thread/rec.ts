@@ -42,6 +42,8 @@ export type Rec = {
   hasCrons: boolean
   holdTimer: unknown
   holdSince: number | null
+  /** What held the last start that was held, or kept the conversation a fresh start could not set aside. */
+  holdWhy: string | null
   /** While the thread has left `sdk` and this runner still ends its turn: when the hold ends (ms), in the file for the router (R2-1). */
   switchingUntil: number | null
   /** The pointer turn that runs: has it called a tool, and is it a re-run (rerun.ts). Kept in the file, so a restart knows. */
@@ -105,6 +107,7 @@ export function makeRec(id: string, entry: WorkerEntryT, state: SdkState, start:
     hasCrons: false,
     holdTimer: null,
     holdSince: null,
+    holdWhy: null,
     switchingUntil: null,
     turn: null,
     rerunNext: false,

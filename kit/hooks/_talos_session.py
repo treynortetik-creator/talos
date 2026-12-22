@@ -98,12 +98,16 @@ def _app_home(project_dir, contained):
     return os.path.join(os.environ.get("HOME") or os.path.expanduser("~"), ".config", "talos", "app")
 
 
+# The owner's name in the app's settings until they set one (packages/protocol/src/config.ts): a placeholder, not a name.
+_OWNER_NAME_DEFAULT = "You"
+
+
 def identity_block(project_dir, contained):
     """The agent's name, the owner's name, timezone and quiet hours, read from the Talos app's settings
     ($TALOS_APP_HOME/config.json, default ~/.config/talos/app) so a rename in Settings reaches the agent
-    without rewriting CLAUDE.md. This is the ONE read outside the agent folder (see CONTAINMENT); it is a single
-    fixed file name opened by _read_json_file. Missing, unreadable or hostile file: return "" (never blocks a
-    session start)."""
+    without rewriting CLAUDE.md. The default owner name is left out: nobody chose it. This is the ONE read outside
+    the agent folder (see CONTAINMENT); it is a single fixed file name opened by _read_json_file. Missing,
+    unreadable or hostile file: return "" (never blocks a session start)."""
     try:
         cfg = _read_json_file(os.path.join(_app_home(project_dir, contained), "config.json"))
         if not isinstance(cfg, dict):
@@ -114,7 +118,7 @@ def identity_block(project_dir, contained):
         if name:
             lines.append("Your name: " + name)
         oname = _clean(owner.get("display_name"), 40) if isinstance(owner, dict) else ""
-        if oname:
+        if oname and oname != _OWNER_NAME_DEFAULT:
             lines.append("The owner's name: " + oname)
         tz = _clean(cfg.get("timezone"), 64)
         if tz and re.fullmatch(r"[A-Za-z0-9_+/ -]+", tz):
@@ -135,6 +139,7 @@ def identity_block(project_dir, contained):
 _ONB_STATES = ("not_offered", "later", "declined", "in_progress", "done")
 _ONB_MAX_BYTES = 65536
 _ONB_REOFFER_SECONDS = 7 * 86400
+_ONB_MAX_OFFERS = 2        # the first offer, and the one more it promises
 _ONB_RESUME_SECONDS = 86400
 _ONB_DEFAULT_PERSONA = "A direct, capable assistant that remembers what the owner tells it."
 _ONB_ASK = (
@@ -143,7 +148,7 @@ _ONB_ASK = (
 )
 
 
-def _onb_write(path, state, wave):
+def _onb_write(path, state, wave, **extra):
     """Latch the offer: temp file in the same folder, flushed, then renamed over the real one (a kill leaves the old
     file or the new one). True only if it landed; the caller prints nothing when it did not, so one offer cannot
     repeat at every start."""
@@ -152,7 +157,8 @@ def _onb_write(path, state, wave):
         os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"state": state, "wave": wave, "at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}, indent=1) + "\n")
+            at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            f.write(json.dumps(dict({"state": state, "wave": wave, "at": at}, **extra), indent=1) + "\n")
             f.flush()
             os.fsync(f.fileno())
         os.replace(tmp, path)
@@ -236,9 +242,9 @@ def _onb_old_agent(project_dir):
 def onboarding_block(project_dir, contained, headless, source="startup"):
     """The optional setup interview (the talos-interview skill). State lives in .agent-state/onboarding.json:
     not_offered -> tell the agent to offer it once, and record `later` in the same moment so the offer is made once;
-    later -> the same offer again, at most once a week (a time in the future counts as stale); in_progress -> resume at
-    the saved wave, at most once a day (the hook stamps `at`); declined and done print nothing. Only `startup` and `resume`
-    (the Mac relaunches the main session with --resume) print anything: clear, compact and fork do not, and neither does a
+    later -> offered once more after a week (a time in the future counts as stale), and never again after that: `offers`
+    counts the offers made (a file with no readable count has had one); in_progress -> resume at the saved wave,
+    at most once a day (the hook stamps `at`); declined and done print nothing. Only `startup` and `resume` (the Mac relaunches the main session with --resume) print anything: clear, compact and fork do not, and neither does a
     worker session (TALOS_SESSION_ROLE=worker, which cannot call config_propose). No file and an old agent (see _onb_old_agent) prints nothing
     and writes nothing. Read with the same rules as the IDENTITY file (contained, no symlink, O_NONBLOCK, regular file,
     64 KB cap). A corrupt or hostile file prints nothing and is never rewritten. No file text is echoed: only the state
@@ -279,19 +285,27 @@ def onboarding_block(project_dir, contained, headless, source="startup"):
                 "shown, and it will not come back.\n" % (wave, os.path.relpath(wiki_dir(project_dir), project_dir).replace(os.sep, "/"), wave)
                 + _ONB_ASK
             )
-        if state == "later" and age is not None and age < _ONB_REOFFER_SECONDS:
+        made = 0
+        if state == "later":
+            made = d.get("offers")
+            if isinstance(made, bool) or not isinstance(made, int) or made < 1:
+                made = 1
+            if made >= _ONB_MAX_OFFERS or (age is not None and age < _ONB_REOFFER_SECONDS):
+                return ""
+        if not _onb_write(path, "later", wave, offers=made + 1):
             return ""
-        if not _onb_write(path, "later", wave):
-            return ""
+        last = made + 1 >= _ONB_MAX_OFFERS
         return (
             "--- SETUP (offer once) ---\n"
             "The agent already works; setup is optional. Offer the setup interview once, in one sentence, at a natural "
-            "pause (after the first finished task is best; skip it if the owner is busy or mid-task, it is offered "
-            "once more at a session start after a week): it makes the agent theirs, one short wave at a time%s, and "
-            "they can stop after any wave. "
+            "pause (after the first finished task is best; %s): it makes the agent theirs, one short wave at a time%s, "
+            "and they can stop after any wave. "
             "This offer is already recorded as `later`. If they say yes, run python3 scripts/onboarding-state.py start "
             "and follow the talos-interview skill; if no thanks, run python3 scripts/onboarding-state.py set declined "
-            "and never offer again. " % (", picking up at wave %d" % wave if wave > 1 else "")
+            "and never offer again. " % (
+                "this is the last offer, so do not promise another; the owner can ask for setup at any time" if last else
+                "skip it if the owner is busy or mid-task, it is offered once more at a session start after a week",
+                ", picking up at wave %d" % wave if wave > 1 else "")
             + _ONB_ASK
         )
     except Exception:

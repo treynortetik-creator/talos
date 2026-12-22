@@ -95,7 +95,6 @@ export function FixSheet({
 }) {
   const client = useTalosClient()
   const macOnline = useTalos((s) => s.presence.bridge_online)
-  // the bridge cannot restart the scheduler on a Windows PC (restart-tick.ts), so the button is not offered there
   const host = useHost()
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -132,7 +131,7 @@ export function FixSheet({
       )
       void refreshSchedules(client)
     } catch (e) {
-      // the bridge words these with "Your Mac"; a Linux or Windows owner reads their own computer
+      // the bridge words these with "Your Mac"; an owner on another computer reads their own
       const w = placeWords(refusalWords(e), host)
       setRestartResult(w)
       onNotice(w)
@@ -169,7 +168,7 @@ export function FixSheet({
         ) : (
           <p className="mt-3 text-md">Your scheduler didn't say how to fix this. Check it on your Mac.</p>
         )}
-        {banner.restart && host !== 'windows' ? (
+        {banner.restart ? (
           <div className="mt-4 space-y-2 border-t border-line pt-3">
             <Button variant="outline" disabled={busy || !macOnline} onClick={restart}>
               Restart scheduler

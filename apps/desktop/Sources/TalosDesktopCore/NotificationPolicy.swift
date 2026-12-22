@@ -81,7 +81,7 @@ public enum NotificationPolicy {
   /// `<x>` is a thread label or the agent's name, short and free of control characters.
   static let phrasePatterns: [String] = [
     #"^New reply in [^\n\r]{1,40}$"#, #"^Needs you in [^\n\r]{1,40}$"#, #"^Answer ready in [^\n\r]{1,40}$"#,
-    #"^Overnight: [0-9]{1,5} items$"#, #"^[^\n\r]{1,40}'s Mac session stopped$"#, #"^New device pinned$"#,
+    #"^Overnight: (1 item|[0-9]{1,5} items)$"#, #"^[^\n\r]{1,40}'s Mac session stopped$"#, #"^New device pinned$"#,
     #"^Your bridge key may be in use somewhere else$"#, #"^Relay storage is nearly full$"#, #"^A scheduled job failed$"#,
     #"^Your scheduler needs you$"#, #"^[^\n\r]{1,40}'s mod stopped reporting$"#, #"^[^\n\r]{1,40}'s Mac is back$"#,
     #"^New sign-in to Talos$"#, #"^Sign-in on a device that did not prove its key$"#,

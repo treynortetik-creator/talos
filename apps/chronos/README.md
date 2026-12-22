@@ -1,13 +1,13 @@
 # Chronos
 
-A durable scheduler for [Claude Code](https://claude.com/claude-code) on macOS and Linux. It ships inside Talos (this folder, `apps/chronos`),
-and every Talos install sets it up. launchd (a Mac) or a systemd timer (Linux) wakes it every
+A durable scheduler for [Claude Code](https://claude.com/claude-code) on macOS. It ships inside Talos (this folder, `apps/chronos`),
+and every Talos install sets it up. launchd wakes it every
 five minutes; any job that is due runs headless through `claude -p`, exactly once, even if your laptop
 was asleep at the scheduled time. Jobs can also start on **events** (a new file, an email, a GitHub
 release, a webhook), and every run is metered. A small local web UI lets you see, edit, run and pause
 jobs, watch usage against your weekly limit, and look after the agents, skills and hooks around them.
 
-Standard library only (bash and Python 3.9+), no pip, no npm. macOS and Linux.
+Standard library only (bash and Python 3.9+), no pip, no npm. macOS only.
 
 ![Dashboard](docs/screenshots/dashboard.png)
 
@@ -49,7 +49,7 @@ The list is the `disable_plugins` config key. Delivery from Chronos itself is a 
 
 ## First job in 10 minutes
 
-You need macOS or Linux and a Claude Code CLI that is already logged in (run `claude` once by hand).
+You need macOS and a Claude Code CLI that is already logged in (run `claude` once by hand).
 
 1. Install. Talos's own `./install.sh` already did this for you. To install this Chronos by itself from a Talos clone, run its
    installer: it loads the scheduler and the web UI and creates an empty `~/.config/chronos/jobs.json`:
@@ -132,10 +132,7 @@ real runs: `python3 tools/demo.py /tmp/chronos-demo`, then follow the two lines 
 
 ## Requirements
 
-- macOS (launchd), or Linux with systemd: on Linux `./install.sh` runs the tick from a systemd user timer every 5 minutes, so
-  jobs that run by themselves in the background work as on a Mac. Without a systemd user session only jobs that run in a client's
-  session run, and the installer says so. A user timer runs while you are logged in; `loginctl enable-linger` keeps it running
-  with nobody logged in. Windows is not supported (inside WSL with systemd it is Linux).
+- macOS (launchd). Linux and Windows are not supported.
 - The [Claude Code CLI](https://claude.com/claude-code) installed and **already logged in**
   (run `claude` once by hand). Headless runs use that login and count against your usage.
 - Python 3.9+ (the system `/usr/bin/python3` is enough) and `/bin/bash`.
@@ -311,6 +308,9 @@ done-marker contract), `guard.md` if present, then `prompt.md`. The contract tel
 report to `<state_dir>/reports/<id>-<date>.md` and `touch` the done-marker when finished. By default a
 run also counts as successful if `claude` exits 0 without touching the marker; set
 `"require_marker": true` to insist on the marker.
+
+Text that looks like one of Claude Code's own control tags is changed on its way into the prompt, so stored text cannot pose as one:
+a job that says `<channel>` reaches Claude with `‹channel>`. Your files stay as they are.
 
 ### Command jobs
 
@@ -714,9 +714,7 @@ real `claude`: the CLI is replaced by `tests/fake-claude.sh`.
 
 ## Limitations
 
-- The background tick is launchd on a Mac and a systemd user timer on Linux. Where there is no systemd user session, install.sh
-  writes the timer and starts nothing, so background (headless) jobs and command jobs don't start there. A user timer stops when
-  you log out unless linger is on (`loginctl enable-linger`). The scripts use `/bin/bash` 3.2-compatible syntax.
+- The background tick is launchd. The scripts use `/bin/bash` 3.2-compatible syntax.
 - Needs a logged-in Claude Code CLI. Chronos does not manage authentication.
 - The tick runs every 5 minutes, so jobs start up to 5 minutes (plus the grace period) after their time.
 - A sleeping laptop runs nothing; catch-up windows cover the gap after wake, not a day-long absence.

@@ -34,6 +34,7 @@ import {
   PYTHON_RULES,
   releaseContentSha,
   releaseHook,
+  releaseOwnerOk,
   STATE_FILES,
   STATE_HOOK,
   workerHookDir,
@@ -770,5 +771,30 @@ describe('the thread-state hook is staged like the permission hook (kit/hooks/th
     const got = installWorkerHook(w.talosHome, r.source, w.env, pyOf(w), [], r.verified)
     expect('problem' in got).toBe(true)
     expect(readdirSync(elsewhere)).toEqual([])
+  })
+})
+
+describe('who may own a release file', () => {
+  it('this account or root, never another account; an unknown uid cannot be compared', () => {
+    expect(releaseOwnerOk(1000, 1000)).toBe(true)
+    expect(releaseOwnerOk(0, 1000)).toBe(true)
+    expect(releaseOwnerOk(1001, 1000)).toBe(false)
+    expect(releaseOwnerOk(1001, undefined)).toBe(true)
+  })
+})
+
+describe('the content digest root and the supervisor both work out (the shared vector)', () => {
+  it('packages/protocol/fixtures/kit-content-sha.json: built here, releaseContentSha gives its digest', () => {
+    const vec = JSON.parse(
+      readFileSync(join(import.meta.dir, '../../../../packages/protocol/fixtures/kit-content-sha.json'), 'utf8'),
+    ) as { files: Array<{ path: string; exec?: boolean; mode?: string; text: string }>; content_sha256: string }
+    const root = tmp()
+    for (const f of vec.files) {
+      const p = join(root, f.path)
+      mkdirSync(dirname(p), { recursive: true })
+      writeFileSync(p, f.text)
+      chmodSync(p, f.mode ? Number.parseInt(f.mode, 8) : f.exec ? 0o755 : 0o644)
+    }
+    expect(releaseContentSha(root)).toBe(vec.content_sha256)
   })
 })

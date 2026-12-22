@@ -105,7 +105,7 @@ export type WorkerDeps = {
   /** The release this supervisor runs (its own commit, and the kit's), whose change starts update-restart.ts's check. */
   releaseId?(): string | null
   /** One system row into a thread (system-post.ts); none: the notices are recorded and not sent. */
-  post?(thread: string, text: string): Promise<PostOutcome>
+  post?(thread: string, text: string, quiet?: boolean): Promise<PostOutcome>
   /** Where the owner answers a worker's pane: its tmux attach command and this computer's name. */
   where?(threadId: string): Where
   /** A paired, not revoked device's key from devices.json (a tap's proof); none: no answer ever proves itself. */

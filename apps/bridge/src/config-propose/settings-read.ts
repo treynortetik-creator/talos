@@ -1,7 +1,13 @@
 // `settings_read`: what each setting the agent may propose is right now, and which settings cards still wait for the owner, so
 // a session checks before it tells him a change is "pending" or "done" (it must not read the Talos home to find out). A thread's
 // own session sees the global rows and its own thread only.
-import { AGENT_PATH_FORMS, type AgentConfigPath, ConfigCardPayload, readConfigPath } from '@talos-app/protocol'
+import {
+  AGENT_PATH_FORMS,
+  type AgentConfigPath,
+  ConfigCardPayload,
+  readConfigPath,
+  SETTINGS_TABLE,
+} from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { isPeerAddressCard } from '../peer/address-ask.ts'
 import { isPermissionModeCard } from '../permission-mode.ts'
@@ -15,6 +21,8 @@ const THREAD_FORM = /^threads\.<id>\.([\w.]+)$/
 function show(path: string, value: unknown, scope?: string): string {
   if (path === 'default_thread' && scope !== undefined) return value === scope ? '"this thread"' : '"another thread"'
   if (value === undefined) return '(not set)'
+  // the default is a placeholder, not a name the owner chose: the agent must not call them "You" (#2239)
+  if (path === 'owner.display_name' && value === SETTINGS_TABLE[path].default) return '(not set)'
   if (path === 'theme') {
     if (typeof value === 'string' && value !== 'talos') return value
     return value && typeof value === 'object' && Object.keys(value).length ? '(custom theme)' : '(default)'

@@ -3,7 +3,7 @@
 // live busy session; a hold the supervisor wrote (`pointer_hold` in workers.json) shows its own reason; `needs_you`, when set,
 // wins over a hold (the phone already says what the session waits on). The line is a `status` frame in the thread, picked again
 // on every hub tick and taken down with `idle` once nothing waits there. In memory only (a status frame is ephemeral).
-import type { WorkerEntryT } from '@talos-app/protocol'
+import { NEEDS_YOU_UNTYPEABLE, type WorkerEntryT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { threadRef } from '../context.ts'
 import { statusFrame } from '../frames-out.ts'
@@ -46,6 +46,15 @@ export function waitingLine(name: string, e: WorkerEntryT): string | null {
   return e.state === 'busy' ? clippedLabel(name, " is busy; it'll see this when it's free.") : null
 }
 
+/** The supervisor flagged this session's screen as one Talos does not type into (the deaf-thread alarm): the card says so and names Restart. */
+export const flaggedDeaf = (e: WorkerEntryT | undefined): boolean => e?.needs_you?.kind === NEEDS_YOU_UNTYPEABLE
+/** The card's reason for a session that cannot take a message now: its screen when the supervisor flagged it, else `otherwise`. */
+export const offerReason = <R extends string>(
+  file: { threads: Record<string, WorkerEntryT | undefined> } | null,
+  thread: string,
+  otherwise: R,
+): R | 'deadline_refused' => (flaggedDeaf(file?.threads[thread]) ? 'deadline_refused' : otherwise)
+
 /**
  * Why a message's claim deadline passed with a session that was alive, as the offer card's reason kind (router/thread-offer-words.ts): the
  * message is parked and offered to the owner, never given to Main by itself. The plain `deadline` is a session that said nothing of why.
@@ -53,7 +62,7 @@ export function waitingLine(name: string, e: WorkerEntryT): string | null {
 export function deadlineWhy(
   e: WorkerEntryT | undefined,
 ): 'deadline' | 'deadline_busy' | 'deadline_waiting' | 'deadline_refused' {
-  if (e?.pointer_hold?.reason === 'refused') return 'deadline_refused'
+  if (e?.pointer_hold?.reason === 'refused' || flaggedDeaf(e)) return 'deadline_refused'
   if (e?.pointer_hold || e?.needs_you) return 'deadline_waiting'
   return e?.state === 'busy' ? 'deadline_busy' : 'deadline'
 }

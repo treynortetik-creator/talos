@@ -39,10 +39,12 @@ import {
 } from '@talos-app/protocol'
 import { type ReactNode, type Ref, useEffect, useState } from 'react'
 import { enterApproval } from '../../lib/approvalOpen.ts'
+import { AnswerButton } from '../../ui/AnswerButton.tsx'
 import { cn } from '../../ui/cn.ts'
 import { IconAlert } from '../../ui/icons.tsx'
 import { Button } from '../../ui/index.ts'
 import { Textarea } from '../../ui/textarea.tsx'
+import { useAnswerDraft } from './answerDrafts.ts'
 import { talosToolWordsOf } from './talosToolWords.ts'
 import type { PermissionReview } from './usePermissionReview.ts'
 import { useVisualViewport } from './useVisualViewport.ts'
@@ -193,15 +195,16 @@ export function PermissionCardLive(props: Props) {
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button variant={mismatch ? 'primary' : 'danger'} disabled={busy} onClick={onDeny}>
+        <AnswerButton variant={mismatch ? 'primary' : 'danger'} disabled={busy} onClick={onDeny}>
           {card.kill_label}
-        </Button>
+        </AnswerButton>
         {allowable ? (
           <>
             <Button variant="ghost" disabled={busy} onClick={showReview} data-testid="permission-open">
               Details
             </Button>
-            <Button
+            <AnswerButton
+              means={String(mismatch)}
               variant={mismatch ? 'outline' : 'primary'}
               className="ml-auto"
               disabled={busy}
@@ -209,7 +212,7 @@ export function PermissionCardLive(props: Props) {
               data-card-primary=""
             >
               {mismatch ? 'Allow anyway' : plan ? 'Start this plan' : card.primary_label}
-            </Button>
+            </AnswerButton>
           </>
         ) : null}
       </div>
@@ -225,7 +228,9 @@ export function PermissionCardLive(props: Props) {
           warning={props.alwaysWarning}
         />
       ) : null}
-      {card.deny_note && props.onDenyWithNote ? <DenyNote busy={busy} onSend={props.onDenyWithNote} /> : null}
+      {card.deny_note && props.onDenyWithNote ? (
+        <DenyNote cardId={card.id} hash={hash} busy={busy} onSend={props.onDenyWithNote} />
+      ) : null}
       <p className="mt-2 font-mono text-xs text-text-2" data-testid="card-expiry">
         Expires {formatExpiry(new Date(cardExpiryMs(card)).toISOString(), timeZone, now)} if untouched
       </p>
@@ -249,11 +254,21 @@ function AskedWhy({ card }: { card: CardT }) {
  * "Deny with a note": a small link under the buttons (plain Deny stays one tap). It opens a box for a few words, which go to the agent
  * in the hook's deny answer so it learns what to do instead. Only on a card the hook raised (`deny_note`): a channel-relay verdict has
  * no room for words. The box holds at most PERMISSION_DENY_NOTE_MAX characters; what is sent is the cleaned text, or a plain Deny
- * when nothing is left.
+ * when nothing is left. The words are kept for this card and this call only (answerDrafts.ts), and the card and its sheet share them.
  */
-function DenyNote({ busy, onSend }: { busy: boolean; onSend: (note: string | undefined) => void }) {
-  const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
+function DenyNote({
+  cardId,
+  hash,
+  busy,
+  onSend,
+}: {
+  cardId: string
+  hash: string
+  busy: boolean
+  onSend: (note: string | undefined) => void
+}) {
+  const [{ open, text }, onDraft] = useAnswerDraft(cardId, hash)
+  const setOpen = (v: boolean) => onDraft(() => ({ open: v }))
   if (!open)
     return (
       <div className="mt-2">
@@ -270,15 +285,19 @@ function DenyNote({ busy, onSend }: { busy: boolean; onSend: (note: string | und
         className="min-h-16 text-sm"
         value={text}
         disabled={busy}
-        onChange={(e) => setText([...e.target.value].slice(0, PERMISSION_DENY_NOTE_MAX).join(''))} // by code points: maxLength counts UTF-16 units and would stop 300 emoji at 150
+        onChange={(e) => {
+          // by code points: maxLength counts UTF-16 units and would stop 300 emoji at 150
+          const words = [...e.target.value].slice(0, PERMISSION_DENY_NOTE_MAX).join('')
+          onDraft(() => ({ text: words }))
+        }}
       />
       <p data-testid="deny-note-count" className="mt-1 text-right font-mono text-xs text-text-2">
         {[...text].length}/{PERMISSION_DENY_NOTE_MAX}
       </p>
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <Button variant="danger" disabled={busy} onClick={() => onSend(cleanDenyNote(text))}>
+        <AnswerButton variant="danger" disabled={busy} onClick={() => onSend(cleanDenyNote(text))}>
           Send deny
-        </Button>
+        </AnswerButton>
         <Button variant="ghost" disabled={busy} onClick={() => setOpen(false)}>
           Cancel
         </Button>
@@ -378,7 +397,7 @@ function SessionButton({
   // with the plain warning inside the button when a rule is far broader than it looks
   const look = !always ? '' : warning ? ' border-2 border-warn bg-surface-2' : ' border-2 border-accent bg-tint'
   return (
-    <Button
+    <AnswerButton
       variant="outline"
       className={`mt-2 h-auto w-full whitespace-normal py-2 text-left [overflow-wrap:anywhere]${look}`}
       disabled={busy}
@@ -395,7 +414,7 @@ function SessionButton({
           </span>
         ) : null}
       </span>
-    </Button>
+    </AnswerButton>
   )
 }
 
@@ -430,6 +449,7 @@ function TailLine({ body }: { body: string }) {
 function ApprovalSheet({
   card,
   titleId,
+  hash,
   busy,
   error,
   onAllow,
@@ -519,14 +539,22 @@ function ApprovalSheet({
                 {error}
               </p>
             ) : null}
-            {card.deny_note && onDenyWithNote ? <DenyNote busy={busy} onSend={onDenyWithNote} /> : null}
+            {card.deny_note && onDenyWithNote ? (
+              <DenyNote cardId={card.id} hash={hash} busy={busy} onSend={onDenyWithNote} />
+            ) : null}
             <div className="mt-2 flex flex-wrap items-center gap-2">
-              <Button variant={mismatch ? 'primary' : 'danger'} disabled={busy} onClick={onDeny}>
+              <AnswerButton variant={mismatch ? 'primary' : 'danger'} disabled={busy} onClick={onDeny}>
                 {card.kill_label}
-              </Button>
-              <Button variant={mismatch ? 'outline' : 'primary'} className="ml-auto" disabled={busy} onClick={onAllow}>
+              </AnswerButton>
+              <AnswerButton
+                means={String(mismatch)}
+                variant={mismatch ? 'outline' : 'primary'}
+                className="ml-auto"
+                disabled={busy}
+                onClick={onAllow}
+              >
                 {mismatch ? 'Allow anyway' : card.primary_label}
-              </Button>
+              </AnswerButton>
             </div>
             {sessionWords && onAllowSession ? (
               <SessionButton words={sessionWords} busy={busy} onClick={onAllowSession} />

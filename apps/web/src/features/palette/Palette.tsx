@@ -260,7 +260,7 @@ export function Palette({
         className={cn(
           'flex flex-col gap-2 p-3',
           phone
-            ? 'top-0 left-0 h-dvh w-screen translate-x-0 translate-y-0 rounded-none border-0'
+            ? 'top-0 left-0 h-dvh max-h-none w-screen translate-x-0 translate-y-0 rounded-none border-0'
             : 'top-[12%] max-h-[70dvh] w-[min(92vw,36rem)] -translate-y-0',
         )}
       >

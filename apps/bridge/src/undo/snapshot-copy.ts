@@ -4,10 +4,11 @@
 // so a copy that reads such a file writes its bytes into the undo store, where the turn can read them. `cp -a` opens files
 // by path and the turn can swap a name between the check and the open, so this copier never opens a file by trusting a
 // path: each regular file is opened without following a link (O_NOFOLLOW, and on macOS O_NOFOLLOW_ANY), and the OPEN
-// descriptor is checked before one byte is read from it: a regular file, st_nlink == 1, the same device and inode the
-// walk saw, and (where the kernel can say) really inside the folder. A file that fails is left out and named; its bytes are
-// never read, so they are never written anywhere. A file with a second name keeps st_nlink >= 2 for as long as that other
-// name exists, so no moment exists at which its bytes are in the store.
+// descriptor is checked before one byte is read from it: a regular file, the same device and inode the walk saw, and (where
+// the kernel can say) really inside the folder. It must also have had one name both at a look made right before the open and
+// on the descriptor, with no change in between (isSameOneNameFile in ../safe-open.ts): the descriptor's count alone reads 1
+// once a linked name has been removed again (#2118). A file that fails is left out and named; its bytes are never read, so
+// they are never written anywhere.
 //
 // On macOS a file that passed those checks is cloned from the OPEN descriptor (fclonefileat, through bun:ffi): the clone is of the
 // very inode that was checked, shares its blocks (a point costs next to no disk), and is by path nothing. The clone carries the
@@ -23,9 +24,10 @@
 // name is left out (see above), so there is nothing to link.
 
 import { execFile } from 'node:child_process'
-import { constants as C, readlinkSync } from 'node:fs'
+import { type BigIntStats, constants as C, readlinkSync } from 'node:fs'
 import { chmod, lstat, mkdir, open, readdir, readlink, realpath, symlink, utimes } from 'node:fs/promises'
 import { flag } from '../config.ts'
+import { isSameOneNameFile } from '../safe-open.ts'
 
 /** The copy cannot go on: too large (grew while copied), or the store cannot keep this folder's names apart. */
 export class CopyStop extends Error {
@@ -58,6 +60,8 @@ export type CopyOpts = {
   cloneLoader?: () => Fclone | null
   /** Tests: runs after a file was looked at and before it is opened. */
   beforeOpen?: (path: Buffer) => void | Promise<void>
+  /** Tests: stands in for the open of a file to copy, so a test can act just before and just after it. */
+  openSrc?: typeof open
   /** Tests: makes the copy removable after clones (default: macOS unlockTree; none with a `clone` seam). */
   unlock?: (dir: Buffer) => Promise<void>
 }
@@ -235,17 +239,33 @@ export async function copyFolder(root: string, dest: string, o: CopyOpts): Promi
       left.push(f.rel)
       omitted.push(f.rel)
     }
-    let sfd: Awaited<ReturnType<typeof open>>
-    try {
-      sfd = await open(src, flags)
-    } catch (e) {
-      const code = (e as NodeJS.ErrnoException).code
-      if (code === 'ENOENT') return leave() // gone since the walk: still not in the copy
-      return leave() // a link swapped in (ELOOP), no permission, EINVAL for the flag: refused, never retried by name
+    // a file that changed between the look and the open is looked at again, three times in all
+    let opened: { sfd: Awaited<ReturnType<typeof open>>; fst: BigIntStats } | undefined
+    for (let attempt = 0; attempt < 3 && !opened; attempt++) {
+      check()
+      const look = await lstat(src, { bigint: true }).catch(() => undefined)
+      if (!look) return leave() // gone since the walk: still not in the copy, so it is named (#2182)
+      if (look.nlink !== 1n) return leave()
+      let h: Awaited<ReturnType<typeof open>>
+      try {
+        h = await (o.openSrc ?? open)(src, flags)
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue
+        return leave() // a link swapped in (ELOOP), no permission, EINVAL for the flag: refused, never retried by name
+      }
+      let keep = false
+      try {
+        const fst = await h.stat({ bigint: true })
+        if (!fst.isFile() || fst.nlink !== 1n) return leave()
+        keep = fst.dev === f.dev && fst.ino === f.ino && isSameOneNameFile(look, fst)
+        if (keep) opened = { sfd: h, fst }
+      } finally {
+        if (!keep) await h.close()
+      }
     }
+    if (!opened) return leave()
+    const { sfd, fst } = opened
     try {
-      const fst = await sfd.stat({ bigint: true })
-      if (!fst.isFile() || fst.nlink !== 1n || fst.dev !== f.dev || fst.ino !== f.ino) return leave()
       if (where) {
         const at = where(sfd.fd)
         if (!at || !at.subarray(0, rootPrefix.length).equals(rootPrefix)) return leave()

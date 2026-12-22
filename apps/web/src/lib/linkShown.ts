@@ -37,11 +37,15 @@ const upSince: Record<'link' | 'mac', number | null> = { link: null, mac: null }
 let linkWasUp = false
 
 /**
- * True while `up`, and for the grace after it went down (re-rendered when that time is up). Once the grace is spent a
- * drop stays shown until the link has been up for the kind's stable time: one state across reconnect attempts.
+ * The non-React core of the held-up rule, shared by the hooks and by code with no React (the desktop pet): records `up` at
+ * `now` and says whether the screen still calls the thing up. Once the grace is spent a drop stays shown until the kind has
+ * been up for its stable time: one state across reconnect attempts.
  */
-function useHeldUp(kind: 'link' | 'mac', up: boolean): boolean {
-  const now = Date.now()
+function holdUp(
+  kind: 'link' | 'mac',
+  up: boolean,
+  now: number,
+): { shown: boolean; since: number | null; upAt: number | null } {
   if (up) {
     upSince[kind] ??= now
     if (downSince[kind] !== null && now - upSince[kind] >= stableOf(kind)) downSince[kind] = null
@@ -50,35 +54,69 @@ function useHeldUp(kind: 'link' | 'mac', up: boolean): boolean {
     downSince[kind] ??= now
   }
   const since = downSince[kind]
-  const upAt = upSince[kind]
+  return { shown: since === null || now - since < graceOf(kind), since, upAt: upSince[kind] }
+}
+
+/** Milliseconds until a held state next changes (a grace or a stable wait ends), or null when nothing is pending. */
+function recheckIn(kind: 'link' | 'mac', since: number | null, upAt: number | null, now: number): number | null {
+  if (since === null) return null
+  const waits = [since + graceOf(kind) - now]
+  if (upAt !== null) waits.push(upAt + stableOf(kind) - now)
+  const pending = waits.filter((w) => w > 0)
+  return pending.length === 0 ? null : Math.min(...pending) + 50
+}
+
+function useHeldUp(kind: 'link' | 'mac', up: boolean): boolean {
+  const now = Date.now()
+  const { shown, since, upAt } = holdUp(kind, up, now)
   const [, tick] = useState(0)
   // biome-ignore lint/correctness/useExhaustiveDependencies: since and upAt are the triggers; kind is fixed per caller
   useEffect(() => {
-    if (since === null) return
-    const waits = [since + graceOf(kind) - Date.now()]
-    if (upAt !== null) waits.push(upAt + stableOf(kind) - Date.now())
-    const left = Math.min(...waits.filter((w) => w > 0))
-    if (!Number.isFinite(left)) return
-    const t = setTimeout(() => tick((n) => n + 1), left + 50)
+    const left = recheckIn(kind, since, upAt, Date.now())
+    if (left === null) return
+    const t = setTimeout(() => tick((n) => n + 1), left)
     return () => clearTimeout(t)
   }, [since, upAt])
-  return since === null || now - since < graceOf(kind)
+  return shown
 }
+
+const shownConnectionOf = (real: ConnectionState, held: boolean): ConnectionState =>
+  held ? 'online' : (real === 'connecting' && linkWasUp) || real === 'online' ? 'unreachable' : real
 
 /** The relay link as the screen shows it: 'online' until it has been down for RELAY_DOWN_GRACE_MS, then steady until it stays up. */
 export function useShownConnection(): ConnectionState {
   const real = useTalos((s) => s.connection)
   if (real === 'online') linkWasUp = true
-  if (useHeldUp('link', real === 'online')) return 'online'
   // Between two dials the socket says 'connecting' and then 'unreachable' again; a reconnect that said `ready` and has not
   // stayed up yet is not back either. All of it is one outage, shown as one state.
-  return (real === 'connecting' && linkWasUp) || real === 'online' ? 'unreachable' : real
+  return shownConnectionOf(real, useHeldUp('link', real === 'online'))
 }
 
 /** Whether the screen calls the Mac online: yes until it has been away for LINK_DOWN_GRACE_MS. */
 export function useShownMacOnline(): boolean {
   const real = useTalos((s) => s.presence.bridge_online)
   return useHeldUp('mac', real)
+}
+
+/**
+ * The same two answers with no React, for the desktop pet: what the screen shows at `now`, and when to look again (the
+ * soonest a grace or stable wait ends), so a frame built from it is rebuilt then and not only on the next event.
+ */
+export function shownLinkAt(
+  real: { connection: ConnectionState; bridgeOnline: boolean },
+  now: number,
+): { connection: ConnectionState; macOnline: boolean; recheckMs: number | null } {
+  if (real.connection === 'online') linkWasUp = true
+  const link = holdUp('link', real.connection === 'online', now)
+  const mac = holdUp('mac', real.bridgeOnline, now)
+  const waits = [recheckIn('link', link.since, link.upAt, now), recheckIn('mac', mac.since, mac.upAt, now)].filter(
+    (w): w is number => w !== null,
+  )
+  return {
+    connection: shownConnectionOf(real.connection, link.shown),
+    macOnline: mac.shown,
+    recheckMs: waits.length === 0 ? null : Math.min(...waits),
+  }
 }
 
 /** Tests: forget when the last drops began. */

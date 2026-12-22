@@ -126,7 +126,7 @@ export class WorkerManager {
       pinnedKey: (id) => d.pinnedKey?.(id),
       ...(d.sleep ? { sleep: d.sleep } : {}),
     })
-    this.wakes = new WakeReader({ home: d.home, audit: d.audit, wallMs: d.wallMs, post: (t, x) => d.post?.(t, x) })
+    this.wakes = new WakeReader({ home: d.home, audit: d.audit, wallMs: d.wallMs, post: (...a) => d.post?.(...a) })
     this.notices = new WorkerNotices({
       autoContinue: d.autoContinue,
       lineWaits: (id) => {

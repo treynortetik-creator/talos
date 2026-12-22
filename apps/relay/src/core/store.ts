@@ -16,10 +16,19 @@ import {
 } from '@talos-app/protocol'
 import type Database from 'better-sqlite3'
 import type { Clock, CryptoService, Logger } from '../services.ts'
+import { readConfig, readSentConfig, writeConfig } from './config-rows.ts'
 import { openJson, sealJson } from './crypto.ts'
+import { DeletedThreads } from './deleted-threads.ts'
 import { heldProblemsToKeep, outboxTtl, seqsOfFrames, waitingProblems } from './held-problems.ts'
 import type { MediaRow } from './media-blobs.ts'
-import { type OpenedOutboxRow, outboxAllRows, outboxDepthOf, outboxDueRows, unreadableOwner } from './outbox-rows.ts'
+import {
+  type OpenedOutboxRow,
+  oldestUndelivered,
+  outboxAllRows,
+  outboxDepthOf,
+  outboxDueRows,
+  unreadableOwner,
+} from './outbox-rows.ts'
 import { OWNER_FRAME_SQL, WORK_FRAME_SQL } from './outbox-sql.ts'
 import { dropPushLast } from './push-last.ts'
 
@@ -57,11 +66,14 @@ export class Store {
     private crypto: CryptoService,
     private clock: Clock,
     private log?: Pick<Logger, 'error'>,
-  ) {}
+  ) {
+    this.deleted = new DeletedThreads(db, () => this.getConfig())
+  }
+  readonly deleted: DeletedThreads
 
   // ---- events (the replay buffer) ------------------------------------------------------------------------------
 
-  /** Stamps `frame` with the next seq, stores it encrypted and returns the stamped frame (a copy). */
+  /** Stamps `frame` with the next seq, stores it encrypted and returns the stamped frame (a copy). A deleted thread's never counts. */
   appendEvent(args: {
     frame: Record<string, unknown>
     audience: Audience
@@ -70,12 +82,13 @@ export class Store {
   }): StoredFrame {
     const now = this.clock.now()
     const frameId = String(args.frame.id)
+    const counts = args.countsUnread === true && !(args.threadId && this.deleted.has(args.threadId))
     const tx = this.db.transaction(() => {
       const info = this.db
         .prepare(
           "insert into core_events (frame_id, type, thread_id, audience, counts_unread, body, created_at) values (?, ?, ?, ?, ?, x'00', ?)",
         )
-        .run(frameId, String(args.frame.type), args.threadId ?? null, args.audience, args.countsUnread ? 1 : 0, now)
+        .run(frameId, String(args.frame.type), args.threadId ?? null, args.audience, counts ? 1 : 0, now)
       const seq = Number(info.lastInsertRowid)
       const stamped = { ...args.frame, relay: { seq, received_at: new Date(now).toISOString() } } as StoredFrame
       this.db
@@ -334,26 +347,7 @@ export class Store {
    * leaves out frames that are not really waiting (a card decision whose card the Mac did decide).
    */
   oldestUndeliveredOwner(withTaken = false, skip?: (type: string, body: StoredFrame) => boolean): number | null {
-    const rows = this.db
-      .prepare(
-        `select o.created_at, o.type, o.frame_id, e.body from core_outbox o join core_events e on e.seq = o.seq
-         where (o.delivered = 0 or ?) and ${OWNER_FRAME_SQL} and o.expires_at > ? and o.quarantined_at is null
-         order by o.created_at`,
-      )
-      .all(withTaken ? 1 : 0, this.clock.now()) as Array<{
-      created_at: number
-      type: string
-      frame_id: string
-      body: Buffer
-    }>
-    for (const r of rows) {
-      // `skip` names a frame that is not really waiting. A row that no longer opens still counts (quarantined ones are not read).
-      try {
-        if (skip?.(r.type, this.openEvent({ frame_id: r.frame_id, body: r.body }))) continue
-      } catch {}
-      return r.created_at
-    }
-    return null
+    return oldestUndelivered(this.db, OWNER_FRAME_SQL, this.clock.now(), withTaken, (r) => this.openEvent(r), skip)
   }
 
   /** Bug reports the Mac has not taken, oldest first (held-problems.ts). */
@@ -624,15 +618,16 @@ export class Store {
   }
 
   getConfig(): AgentConfigT | null {
-    const r = this.db.prepare("select value from core_state where key = 'config'").get() as
-      | { value: Buffer }
-      | undefined
-    return r ? openJson<AgentConfigT>(this.crypto, r.value, 'core_state:config') : null
+    return readConfig(this.db, this.crypto)
   }
-  setConfig(config: AgentConfigT): void {
-    this.db
-      .prepare("insert or replace into core_state (key, value) values ('config', ?)")
-      .run(sealJson(this.crypto, config, 'core_state:config'))
+  /** `sent`: the same config as the Mac sent it, with what this build's parse dropped (getSentConfig). */
+  setConfig(config: AgentConfigT, sent: object = config): void {
+    writeConfig(this.db, this.crypto, config, sent)
+    this.deleted.onConfig(config)
+  }
+  /** The stored config as the Mac sent it, for devices only; null when there is none for the config in use. */
+  getSentConfig(): object | null {
+    return readSentConfig(this.db, this.crypto)
   }
 
   // ---- media rows -------------------------------------------------------------------------------------------------
@@ -745,6 +740,11 @@ export class Store {
       }
     }
     return out
+  }
+
+  /** True when the device row exists and is not revoked (a cancelled pairing is revoked). Pinned or not. */
+  deviceLive(deviceId: string): boolean {
+    return this.db.prepare('select 1 from auth_devices where id = ? and revoked = 0').get(deviceId) !== undefined
   }
 
   // ---- native push devices (APNs) ---------------------------------------------------------------------------------

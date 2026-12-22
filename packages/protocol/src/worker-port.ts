@@ -242,7 +242,7 @@ export interface WorkerPort {
     sleep?(ms: number): Promise<void>
   }
   /** One system row into a thread; none: the notices are recorded and not sent. */
-  post?(thread: string, text: string): Promise<WorkerPostOutcome>
+  post?(thread: string, text: string, quiet?: boolean): Promise<WorkerPostOutcome>
   /**
    * The SDK runner beside this lifecycle (the TypeScript supervisor only; apps/bridge/src/sdk-thread/): a thread is owned by one side at
    * a time, and a switch waits for the side that has it. `owns`: the runner still holds this thread (a session, or its hand-over not done),

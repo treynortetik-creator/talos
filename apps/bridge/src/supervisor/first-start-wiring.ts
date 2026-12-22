@@ -1,11 +1,10 @@
 // The supervisor's wiring for Main's first start with nobody at the pane (first-start.ts), split out of cli.ts's runSupervisor:
 // the status and one-line state it publishes, the first-start answers (a Mac's launch is never root-approved), the security notes kept for the
-// owner, the tray's token handed to each launch, and the restart a new token makes.
-import { existsSync, lstatSync, rmSync } from 'node:fs'
+// owner.
+import { lstatSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { MainStatus } from '@talos-app/protocol'
 import { writeFileAtomic } from '../fsutil.ts'
-import type { MainRuntime } from './main-runtime.ts'
 import {
   MAIN_ACCOUNT_FILE,
   MAIN_STATE_FILE,
@@ -14,14 +13,6 @@ import {
   writeFirstStartNotes,
   writeMainState,
 } from './main-state.ts'
-import {
-  readOAuthToken,
-  type TokenRead,
-  TokenRestart,
-  tokenIdentity,
-  tokenStamp,
-  withOAuthToken,
-} from './oauth-token.ts'
 
 type Audit = (event: string, fields?: Record<string, string>) => void
 
@@ -42,17 +33,7 @@ export function firstStartWiring(
     writePrivate: (path: string, text: string) => void
   },
 ) {
-  // the tray's token file: read when a start needs it; only why a file was refused is audited, once per version of it
-  let tokenSaid = ''
-  const token = (): TokenRead => {
-    const r = readOAuthToken(home)
-    if ('refused' in r && tokenSaid !== r.stamp) audit('oauth_token_refused', { why: r.refused })
-    tokenSaid = tokenStamp(r)
-    return r
-  }
   return {
-    /** `env` naming the token's file for the launch to read (never the token itself). */
-    withToken: (env: Record<string, string>) => withOAuthToken(env, token(), home),
     publish: (s: MainStatus, extras?: MainStateExtras) => {
       deps.writePrivate(
         deps.statusPath,
@@ -81,23 +62,5 @@ export function firstStartWiring(
         return false
       }
     },
-    /** A new token from the tray while Main shows it is signed out: Main starts again with it (oauth-token.ts TokenRestart). */
-    tokenRestart: (
-      main: Pick<MainRuntime, 'status' | 'signedOut' | 'start' | 'stop' | 'clientActivities'>,
-      stoppedFlag: string,
-    ) =>
-      new TokenRestart({
-        identity: () => tokenIdentity(readOAuthToken(home)),
-        eligible: () => {
-          const st = main.status()
-          return main.signedOut() || (st.phase === 'stopped' && st.stopReason !== 'user' && !existsSync(stoppedFlag))
-        },
-        clients: () => main.clientActivities(),
-        phase: () => main.status().phase,
-        stopped: () => existsSync(stoppedFlag),
-        stop: () => main.stop({ quiet: true }),
-        start: () => main.start(),
-        audit,
-      }),
   }
 }

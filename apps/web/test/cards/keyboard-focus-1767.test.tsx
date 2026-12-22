@@ -1,8 +1,10 @@
 // Issue #1767 (keyboard): a card's overflow button names its card, and focus lands on the card's status line when the
 // card resolves. jsdom paints no :focus-visible, so these check document.activeElement and labels, not the ring.
+
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
+import { armed } from '../helpers/arm.ts'
 import { LiveCard, makeCard, renderWith, setup } from './helpers.tsx'
 
 describe('card keyboard focus (#1767)', () => {
@@ -27,7 +29,7 @@ describe('card keyboard focus (#1767)', () => {
     const client = setup({ cards: [card] })
     renderWith(<LiveCard id={card.id} />, client)
     const kill = screen.getByRole('button', { name: 'Kill draft' })
-    kill.focus()
+    armed(kill).focus()
     await userEvent.keyboard('{Enter}')
     await waitFor(() => expect(screen.getByTestId('collapse-line')).toBeTruthy())
     const status = screen.getByTestId('collapse-line').closest('button')

@@ -94,7 +94,7 @@ function InboxScreenInner({ navigate }: { navigate: NavigateFunction }) {
     openedAt.current = Date.now()
     setOpenId(id)
     const it = items.find((i) => i.id === id)
-    if (it?.state === 'new') void client.updateInbox(id, { state: 'read' })
+    if (it?.state === 'new') void client.updateInbox(id, { state: 'read', ifState: 'new' })
   }
 
   const [askError, setAskError] = useState<string | null>(null)

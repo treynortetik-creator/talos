@@ -209,7 +209,9 @@ export function HeartbeatDetailBody({
             })}
           </ul>
         )}
-        {detail.next_runs[0] ? <p className="m-0 text-sm text-text-2">Next: {t.when(detail.next_runs[0])}</p> : null}
+        {detail.next_runs[0] ? (
+          <p className="m-0 text-sm text-text-2">Next: {t.whenBoth(detail.next_runs[0])}</p>
+        ) : null}
       </Block>
 
       <Block title="Sources">

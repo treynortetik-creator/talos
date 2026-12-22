@@ -7,8 +7,7 @@
 // files without a prompt, and would rewrite the script that answers its own prompts (R1-1). A release is read-only, outside every
 // thread folder, and records a hash of everything in it, which is checked. At every start the hook and its helper are copied
 // into the fenced Talos home (workers/_hook) and the session runs that copy, with a python3 resolved now from outside its
-// folders (R1-7), written into the command by absolute path. On a Talos distro (rooted-kit.ts) there is no copy: the session runs
-// root's own file in root's kit, which the talos user cannot overwrite (Fable R2-3).
+// folders (R1-7), written into the command by absolute path.
 import { createHash } from 'node:crypto'
 import {
   accessSync,
@@ -30,7 +29,6 @@ import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep 
 import { fileURLToPath } from 'node:url'
 import { writeFileAtomic } from '../fsutil.ts'
 import { realFileOrNull } from '../real-file.ts'
-import { kitAnchor, UPDATE_THE_KIT } from './rooted-kit.ts'
 
 /** The checkout's kit: only ever named in the command that installs a release from it, never run from. */
 export const KIT_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'kit')
@@ -314,11 +312,10 @@ const fileKey = (p: string) => {
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 
 /**
- * Who may own a file of the release: root alone when root keeps the kit (rooted), else this account or root. A test can own a
- * file only as itself, so the rule is tested on its own here.
+ * Who may own a file of the release: this account or root. A test can own a file only as itself, so the rule is tested on its own
+ * here.
  */
-export function releaseOwnerOk(owner: number, rooted: { root: number } | null, me: number | undefined): boolean {
-  if (rooted) return owner === rooted.root
+export function releaseOwnerOk(owner: number, me: number | undefined): boolean {
   return me === undefined || owner === me || owner === 0
 }
 
@@ -331,7 +328,6 @@ export type ReleaseHook =
       source: string
       release: string
       verified: { hook: string; helper: string | null; state: Record<string, string> | null }
-      rooted?: true
     }
   | { problem: string; absent?: true }
 
@@ -340,27 +336,18 @@ export type ReleaseHook =
  * be in (the starting thread's folder, the agent folder). Each problem says how to fix it.
  */
 export function releaseHook(vendor: string, inside: readonly string[] = []): ReleaseHook {
-  // on a box root set up, only root's kit (rooted-kit.ts): `vendor` (the home one, TALOS_KIT_HOME) is never used there
-  const anchor = kitAnchor()
-  if ('refused' in anchor) return { problem: anchor.refused }
-  const rooted = anchor.mode === 'rooted' ? anchor : null
-  const v = rooted ? rooted.vendor : vendor
   try {
-    return checkRelease(v, inside, rooted)
+    return checkRelease(vendor, inside)
   } catch (e) {
     // a release this cannot even read (a FIFO in it, an unreadable file) is refused, never a start that throws
     return {
-      problem: `the kit release cannot be checked (${(e as Error).message}); ${rooted ? UPDATE_THE_KIT : `install a sealed release with: ${installReleaseCommand(v)}`}`,
+      problem: `the kit release cannot be checked (${(e as Error).message}); install a sealed release with: ${installReleaseCommand(vendor)}`,
     }
   }
 }
 
-function checkRelease(
-  vendor: string,
-  inside: readonly string[],
-  rooted: { version: string; sha: string; root: number } | null,
-): ReleaseHook {
-  const fix = rooted ? UPDATE_THE_KIT : `install a sealed release with: ${installReleaseCommand(vendor)}`
+function checkRelease(vendor: string, inside: readonly string[]): ReleaseHook {
+  const fix = `install a sealed release with: ${installReleaseCommand(vendor)}`
   const real = realOrNull(join(vendor, 'current'))
   if (!real)
     return { problem: `this install has no sealed kit release (${join(vendor, 'current')}); ${fix}`, absent: true }
@@ -369,9 +356,6 @@ function checkRelease(
     return {
       problem: `the kit release ${join(vendor, 'current')} does not point at one of ${join(vendor, 'releases')}; ${fix}`,
     }
-  // root's record names the version: current must be exactly that release
-  if (rooted && basename(real) !== rooted.version)
-    return { problem: `the kit installed for this PC is not the one root recorded; ${fix}` }
   const plugin = join(real, PLUGIN)
   const source = join(plugin, 'hooks', HOOK)
   const helper = join(plugin, 'hooks', HELPER)
@@ -379,26 +363,6 @@ function checkRelease(
   // the state files import the helper from their own folder: no helper, no state hook
   const hasState = existsSync(helper) && stateFiles.every((f) => existsSync(f))
   const uid = process.getuid?.()
-  // every folder from root's kit up to / root's (or a root-owned sticky one): a folder another account could write lets the
-  // kit be renamed away and another put in its place (Fable R1-3)
-  if (rooted && ancestryChangeable(vendor, rooted.root))
-    return { problem: `the kit's folder ${vendor}, or one above it, is not root's own; ${fix}` }
-  // the hook runs in place and imports its helper from root's folder, where Python prefers a matching cached .pyc, which the
-  // digest leaves out: root's release holds none (Fable R3-2)
-  const cached = rooted ? cachedBytecode(real) : null
-  if (cached) return { problem: `the kit installed for this PC holds cached Python code (${cached}); ${fix}` }
-  const rootedPaths = rooted ? [vendor, join(vendor, 'current'), join(vendor, 'releases')] : []
-  for (const p of rootedPaths) {
-    // root's own folders and link: nobody else may have put them there
-    let st: ReturnType<typeof lstatSync>
-    try {
-      st = lstatSync(p)
-    } catch {
-      return { problem: `the kit has no ${p}; ${fix}` }
-    }
-    if (!releaseOwnerOk(st.uid, rooted, uid) || (!st.isSymbolicLink() && (st.mode & 0o022) !== 0))
-      return { problem: `the kit's ${p} is not root's own; ${fix}` }
-  }
   for (const p of [
     real,
     plugin,
@@ -417,27 +381,20 @@ function checkRelease(
       return { problem: `the kit release's ${p} is a link, not part of a sealed release; ${fix}` }
     if ((st.mode & 0o222) !== 0)
       return { problem: `the kit release's ${p} can be written, so the release is not sealed; ${fix}` }
-    if (!releaseOwnerOk(st.uid, rooted, uid))
-      return {
-        problem: rooted
-          ? `the kit release's ${p} is not root's own; ${fix}`
-          : `the kit release's ${p} belongs to another account; ${fix}`,
-      }
+    if (!releaseOwnerOk(st.uid, uid)) return { problem: `the kit release's ${p} belongs to another account; ${fix}` }
   }
   for (const f of inside.map(realOrNull)) {
     if (f && within(real, f))
       return { problem: `the kit release ${real} is inside ${f}, a folder a thread session works in; ${fix}` }
   }
-  const key = `${rooted ? `rooted:${rooted.sha}` : ''}|${plugin}|${fileKey(source)}|${fileKey(helper)}|${stateFiles.map(fileKey).join('|')}|${fileKey(join(plugin, '.talos-release'))}`
+  const key = `${plugin}|${fileKey(source)}|${fileKey(helper)}|${stateFiles.map(fileKey).join('|')}|${fileKey(join(plugin, '.talos-release'))}`
   let ok = verified.get(key)
   if (ok === undefined) {
-    // rooted: the digest root worked out and recorded (never the release's own record, which travels with it)
-    let recorded = rooted ? rooted.sha : ''
-    if (!rooted)
-      try {
-        recorded =
-          /^content_sha256=([0-9a-f]{64})$/m.exec(readFileSync(join(plugin, '.talos-release'), 'utf8'))?.[1] ?? ''
-      } catch {}
+    let recorded = ''
+    try {
+      recorded =
+        /^content_sha256=([0-9a-f]{64})$/m.exec(readFileSync(join(plugin, '.talos-release'), 'utf8'))?.[1] ?? ''
+    } catch {}
     // the hook's own bytes are read before the whole is hashed: if they change in between, the copy's check refuses them
     const hook = sha(readFileSync(source))
     const help = existsSync(helper) ? sha(readFileSync(helper)) : null
@@ -449,55 +406,9 @@ function checkRelease(
   }
   if (!ok)
     return {
-      problem: rooted
-        ? `the kit installed for this PC does not match root's record of it; ${fix}`
-        : `the kit release ${real} does not match its own record (it was changed after it was built); remove it, then ${fix}`,
+      problem: `the kit release ${real} does not match its own record (it was changed after it was built); remove it, then ${fix}`,
     }
-  return { source, release: real, verified: ok, ...(rooted ? { rooted: true as const } : {}) }
-}
-
-/** The first __pycache__ folder or .pyc file anywhere under `dir` (links are not followed), or null. */
-function cachedBytecode(dir: string): string | null {
-  for (const e of readdirSync(dir, { withFileTypes: true })) {
-    const p = join(dir, e.name)
-    if (e.name === '__pycache__' || e.name.endsWith('.pyc')) return p
-    if (e.isDirectory()) {
-      const inner = cachedBytecode(p)
-      if (inner) return inner
-    }
-  }
-  return null
-}
-
-/**
- * Rooted mode (Fable R2-3): the session runs root's own file where it is, never a copy. A copy in the Talos home is the talos
- * user's to overwrite after a clean start; root's file under /opt/talos-app/kit is not. Only the python3 is resolved here.
- */
-export function rootedWorkerHook(
-  source: string,
-  env: Record<string, string>,
-  resolvePython: (env: Record<string, string>, outside: readonly string[]) => string | null = findPython3,
-  outside: readonly string[] = [],
-  verified?: { hook: string; helper: string | null; state: Record<string, string> | null },
-): HookPlace | { problem: string } {
-  const why = scriptProblem(source)
-  if (why) return { problem: why }
-  const python = resolvePython(env, outside)
-  if (!python || !isAbsolute(python)) return { problem: NO_PYTHON }
-  try {
-    const helperPath = join(dirname(source), HELPER)
-    const helper = scriptProblem(helperPath) === null ? readFileSync(helperPath) : null
-    // the thread-state files run in place from root's release too, when the verified release has them (the same bytes the release
-    // check hashed: a file that changed since is no state hook, never another one); an older release has none
-    let state: Record<string, Buffer> | null = null
-    if (verified?.state && helper && verified.helper === sha(helper)) {
-      const read = Object.fromEntries(STATE_FILES.map((n) => [n, readFileSync(join(dirname(source), n))]))
-      if (STATE_FILES.every((n) => sha(read[n] as Buffer) === verified.state?.[n])) state = read
-    }
-    return { script: source, python, hook: readFileSync(source), helper, state }
-  } catch (e) {
-    return { problem: `the permission hook ${source} cannot be read: ${(e as Error).message}` }
-  }
+  return { source, release: real, verified: ok }
 }
 
 /**

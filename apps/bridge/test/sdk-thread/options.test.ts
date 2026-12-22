@@ -145,7 +145,7 @@ describe('buildSdkThreadOptions: the CLI plan, field by field', () => {
       expect(o.permissionMode).toBe('default')
       const both = ['mcp__talos-app__read_inbound', 'mcp__talos-app__reply', 'mcp__talos-app__no_answer']
       expect(o.allowedTools).toEqual(both)
-      // the settings file carries the same two rules (a rooted plan's cannot: that is why the option exists)
+      // the settings file carries the same two rules
       const allow = (JSON.parse(w.plan.settingsJSON) as { permissions: { allow?: string[] } }).permissions.allow ?? []
       for (const t of both) expect(allow).toContain(t)
       expect(allow.filter((r) => r.startsWith('mcp__'))).toEqual(both)
@@ -427,26 +427,16 @@ describe('buildSdkThreadOptions: the CLI’s environment', () => {
     expect(o.env?.FOO).toBe('bar')
   })
 
-  onCaseExactTmp('turns TALOS_APP_OAUTH_TOKEN_FILE into the token, in the child environment only', () => {
+  onCaseExactTmp('passes no sign-in token: the token variables are dropped, a token file is never read', () => {
     const w = world()
     const file = join(w.root, 'claude-oauth-token')
     writeFileSync(file, 'tok-from-the-file-0123456789abcdef\n', { mode: 0o600 })
     const env = { ...w.plan.launch.env, TALOS_APP_OAUTH_TOKEN_FILE: file, CLAUDE_CODE_OAUTH_TOKEN: 'stale' }
     const plan: LaunchPlan = { ...w.plan, launch: { ...w.plan.launch, env } }
     const o = buildSdkThreadOptions(plan, deps())
-    expect(o.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe('tok-from-the-file-0123456789abcdef')
+    expect(Object.keys(o.env ?? {})).not.toContain('CLAUDE_CODE_OAUTH_TOKEN')
     expect(Object.keys(o.env ?? {})).not.toContain('TALOS_APP_OAUTH_TOKEN_FILE')
-    // never in an option that becomes an argument, never in an audit line
-    expect(JSON.stringify({ ...o, env: undefined })).not.toContain('tok-from-the-file')
+    expect(JSON.stringify(o)).not.toContain('tok-from-the-file')
     expect(JSON.stringify(audits)).not.toContain('tok-from-the-file')
-    // a file that is not one token line gives no token, and the inherited one is dropped too
-    for (const bad of ['', 'two words']) {
-      writeFileSync(file, bad, { mode: 0o600 })
-      expect(buildSdkThreadOptions(plan, deps()).env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
-    }
-    // a link is never followed
-    rmSync(file)
-    symlinkSync(join(w.root, 'mcp.json'), file)
-    expect(buildSdkThreadOptions(plan, deps()).env?.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined()
   })
 })

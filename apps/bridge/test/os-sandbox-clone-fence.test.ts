@@ -113,7 +113,7 @@ describe('a folder that holds the clone, or is inside it, is refused', () => {
 })
 
 describe('the clone bridge folder and bun are always unwritable', () => {
-  const deny = (w: ReturnType<typeof world>, folder: string, platform: NodeJS.Platform = 'linux') =>
+  const deny = (w: ReturnType<typeof world>, folder: string, platform: NodeJS.Platform = 'darwin') =>
     osSandboxSettings({ talosHome: w.home, userHome: w.userHome, folder, platform, trusted: w.trusted }).sandbox
       .filesystem.denyWrite
   test('for a folder elsewhere', () => {
@@ -144,7 +144,7 @@ describe('the clone bridge folder and bun are always unwritable', () => {
       talosHome: w.home,
       userHome: w.userHome,
       folder: tmp('cf-side-'),
-      platform: 'linux',
+      platform: 'darwin',
       trusted: { bun: alias, bridgeDir: w.trusted.bridgeDir },
     }).sandbox.filesystem.denyWrite
     expect(d).toContain(w.bun)
@@ -206,7 +206,7 @@ describe('review fixes', () => {
         talosHome: w.home,
         userHome: w.userHome,
         folder: tmp('cf-side-'),
-        platform: 'linux',
+        platform: 'darwin',
         trusted: t,
       }).sandbox.filesystem.denyWrite
     const withFake = (f: (dir: string, fake: string) => void) => {

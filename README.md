@@ -29,7 +29,7 @@
 
 | Needed                                        | Version                                                     | Notes                                                                          |
 | --------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| A **Mac**                                     | macOS 14+                                                   | Linux works for the terminal-only setup (`./install.sh --no-app`).             |
+| A **Mac**                                     | macOS 14+                                                   | Talos runs on macOS only.                                                      |
 | Homebrew, Xcode command line tools            | any                                                         | `xcode-select --install`; Homebrew for `tmux` and the optional extras.         |
 | **python3**, **git**                          | 3.9+ (3.10+ for the optional search and voice extras)       | Come with the command line tools.                                              |
 | **Node**, **pnpm**, **Bun**                   | Node 24, pnpm 10.33 (`corepack enable`), Bun 1.4.4 or newer | `./install.sh` checks them and says what is missing.                           |
@@ -84,13 +84,13 @@ prerequisites to your phone, with the steps only you can do marked `[YOU]` and a
 git clone https://github.com/<you>/talos.git && cd talos   # your own fork; SETUP.md step 2
 ./install.sh --dry-run          # print every step, change nothing
 ./install.sh                    # agent in ~/talos-agent, plus the Mac app on macOS
-./install.sh --no-app           # terminal only (the only option on Linux)
+./install.sh --no-app           # terminal only, no Mac app
 ~/talos-agent/start-talos.sh    # start the agent from a terminal (refused while the Mac app runs it: use the app, or TALOS_EVEN_WITH_APP=1 to start anyway)
 ```
 
 That gets you an agent on your Mac. The relay on Railway, the bridge key and your phone are `SETUP.md` steps 4 to 7. Kit options
 (`--with-vault DIR`, `--with-memory-search`, `--with-parakeet` and the rest of the list in `kit/install.sh --help`) pass straight
-through; the scheduler (Chronos) comes with every install, on a Mac and on Linux, and a Chronos you made yourself is left alone unless
+through; the scheduler (Chronos) comes with every install, and a Chronos you made yourself is left alone unless
 you pass `--reinstall-chronos`; `--relay-url https://<host>` also sets up the bridge.
 
 `--agent-dir <path>` picks another folder (a non-empty folder that is not a Talos agent is refused, and a CLAUDE.md you

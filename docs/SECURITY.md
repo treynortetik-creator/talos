@@ -279,8 +279,11 @@ expiry on the key and no notice when a phone starts using it.
 - **What you see before you tap.** The notification shows the card's words, cut when they do not fit: a long body, an
   attachment or a hidden part may not be on screen, and the tap still approves the whole card.
 - **Still answered in the app:** a menu (dialog) card, a screen-access consent, a permission-mode change, a card with
-  `talos-app` commands, an offer to send a turn again, a session error, a peer address, a Slack reply as the bot, and a permission prompt whose
-  request id repeated (it has no Allow anywhere).
+  `talos-app` commands, an offer to send a turn again, a session error, a peer address, a Slack reply as the bot, a permission prompt whose
+  request id repeated (it has no Allow anywhere), and any card with words the notification hides after `talos-link:`. Those
+  words may be a link code, so the notification leaves them out, and a tap cannot approve a card with words left out that way. (A code
+  that is wrapped over two lines is not recognised yet and can show.) One short word there (up to 16 characters) cannot be a code: it is
+  shown in full, and the card can be approved.
 - **What it needs.** Message text on (the default) with a notification grant still in force, so the app opened within the
   last 30 days, and a relay and Mac that know the certificate.
 - **New residual risk.** The app's web page asks for the certificate. Changed or compromised page code could certify a key
@@ -478,6 +481,9 @@ the backstop: it cannot stop a change, it tells the owner about one.
   `restart` for this very request, signed within the last five minutes and after the app started, and not spent; the dialog
   answers' own key lookup and used-proof store). It stops a forged owner request from anything without a paired phone's key; it is not a wall, devices.json is
   writable by anything running as you (the bridge's tripwire reports a change to it afterwards).
+  While the agent is disconnected its bridge cannot take the tap, so the supervisor fetches it from the relay with the bridge key
+  (`POST /bridge/restart`, `docs/bridge.md`) and checks the same signature and pinned device before it writes the file. The relay can
+  lose or withhold a tap, never make one, and a tap signed before the agent's last restart is refused; the proof is then checked again, and once only, as above.
   On Linux the supervisor checks it the same way (`apps/bridge/src/supervisor/restart-proof.ts`), with two Linux limits: the
   owner's signed tap may be dated up to 2 minutes ahead of the computer's clock (as on the Mac: phone clocks drift), and the
   proofs already used and the newest signed time are kept twice (`restart-proofs-used.json`, `restart-proof-mark.json` and the
@@ -1381,6 +1387,10 @@ These are stated as they are. None is hidden behind a control that does not exis
    button under the finger. Its main button also ignores press, click and Enter or Space for 600 ms after the sheet opens
    and again after the visual viewport resizes or scrolls (the iOS keyboard, a pinch). "Stop asking" mutes a view's
    questions until it is closed and reopened.
+   Every button that answers an approval card or a message's choices has the same rule, with nothing shown: it takes no
+   press for 600 ms after it appears, after what covered it (a sheet, a menu, a banner) goes away, after the owner comes back to
+   the app, or after it moves on screen without the owner scrolling, and a press in that time is dropped, not kept. The thread
+   also leaves such a button where it is while it is in view and offers Jump instead.
 6. **Claude Code's own oversize tool-result files are outside Talos retention.** See above.
 7. **A failed app-requested call shows the agent the server's error text.** Claude Code's `PostToolUseFailure` hook receives `error` (not a
    result) and can only add context, so Talos cannot swap in the handle. The app is told `tool_failed` and never sees the error

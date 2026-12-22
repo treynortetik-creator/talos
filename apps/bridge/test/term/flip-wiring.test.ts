@@ -47,7 +47,8 @@ function rig() {
   const ctx = {
     config,
     clock: fakeClock(),
-    log: { info: (m: string) => void logs.push(m) },
+    log: { info: (m: string) => void logs.push(m), warn: () => {} },
+    transport: { sendDurable: async () => {} }, // the config.sync after each write (hunt-terminal-flip-sync.test.ts checks it)
   } as unknown as BridgeContext
   const onDisk = () => JSON.parse(readFileSync(path, 'utf8')).threads.find((t: { id: string }) => t.id === 'trip')
   const localEdit = (c: Record<string, unknown>) => {

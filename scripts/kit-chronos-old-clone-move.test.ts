@@ -184,7 +184,6 @@ const envOf = (m: Machine, extra: Record<string, string> = {}) => ({
   PYTHONDONTWRITEBYTECODE: '1',
   ...TEST_ENV,
   CHRONOS_OLD_CLONE_SETTLE_S: '0',
-  CHRONOS_REFRESH_OS: 'Darwin',
   TALOS_OLD_CLONE_PINS: m.pin,
   ...extra,
 })

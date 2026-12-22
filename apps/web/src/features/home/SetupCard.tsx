@@ -41,8 +41,17 @@ export function SetupCard({ onSettings }: { onSettings: () => void }) {
   const inApp = native.view.kind !== 'hidden'
   const v = native.view
   const off = inApp ? v.kind === 'off' : web.permission === 'default'
-  // After a tap that failed, the card stays and says why instead of vanishing.
-  const failed = inApp && tried && (v.kind === 'error' || v.kind === 'needs_setup' || v.kind === 'blocked')
+  // Same rule as the Settings row: permission alone is not "on", because a failed Turn on leaves the device marked off.
+  const webOn = !inApp && web.permission === 'granted' && !web.off
+  // Once a Turn on has worked, the tap is over: a later Turn off is the owner's choice and must not bring the card back.
+  useEffect(() => {
+    if (webOn && !web.busy) setTried(false)
+  }, [webOn, web.busy])
+  // After a tap that failed, the card stays and says why instead of vanishing. In a browser it also stays through a retry.
+  const failed =
+    tried && (inApp ? v.kind === 'error' || v.kind === 'needs_setup' || v.kind === 'blocked' : web.busy || !webOn)
+  // A browser that was told no does not ask again, so there is no button to offer until the owner unblocks it.
+  const webBlocked = !inApp && web.permission === 'denied'
   // Turn on worked but the words did not: the card stays and says so, with a way to try again (never a silent fixed phrase).
   const textFailed = inApp && v.kind === 'on' && native.textFailed
   if (dismissed || (!off && !failed && !textFailed)) return null
@@ -85,7 +94,9 @@ export function SetupCard({ onSettings }: { onSettings: () => void }) {
         <>
           <p className="m-0 font-medium text-text">Get pinged when Talos needs you</p>
           <p className="m-0 text-sm text-text-2">
-            Notifications are off on this device.
+            {webBlocked
+              ? 'Notifications are blocked. Turn them back on in your device settings for this app.'
+              : 'Notifications are off on this device.'}
             {inApp ? ' You can also add Talos to your share sheet in Settings.' : ''}
           </p>
           {inApp && nativeGrantSupported(globalThis) ? (
@@ -95,16 +106,18 @@ export function SetupCard({ onSettings }: { onSettings: () => void }) {
             </p>
           ) : null}
           <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={busy}
-              onClick={() => {
-                setTried(true)
-                void (inApp ? enableNativePush({ client }) : enablePush())
-              }}
-              data-testid="setup-enable"
-            >
-              Turn on notifications
-            </Button>
+            {webBlocked ? null : (
+              <Button
+                disabled={busy}
+                onClick={() => {
+                  setTried(true)
+                  void (inApp ? enableNativePush({ client }) : enablePush())
+                }}
+                data-testid="setup-enable"
+              >
+                Turn on notifications
+              </Button>
+            )}
             <Button variant="outline" onClick={onSettings}>
               Open Settings
             </Button>

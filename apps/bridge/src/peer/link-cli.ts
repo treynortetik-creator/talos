@@ -28,8 +28,9 @@ import { type RelayHttp, RelayHttpError } from '../relay-http.ts'
 import {
   addInboundPeer,
   PEER_SECRET_SERVICE,
+  PEERS_INBOUND_FILE,
   peerSecretAccount,
-  readInboundPeers,
+  readInboundPeersChecked,
   removeInboundPeer,
 } from './records.ts'
 import { readOwnTailnetSuffix, type TailnetSuffixReader } from './tailnet.ts'
@@ -69,13 +70,18 @@ const REDEEM_TIMEOUT_MS = 10_000
 const REDEEM_BODY_MAX = 4096
 const TOO_MANY = (n: number): string => `this Talos already has ${n} linked agents.`
 
+/** The refusal when peers-inbound.json is there but cannot be read: said before any relay call, so nothing is made or spent on the relay. */
+const LIST_UNREADABLE = `${PEERS_INBOUND_FILE} (the list of linked agents) cannot be read, so nothing was linked. Repair that file and try again. Deleting it makes Talos forget the agents already linked.`
+
 export const UNUSABLE_LINE =
   "this link code can't be used: it expired, was already used, or is wrong. Ask for a new one with talos-app peer link on the other Talos."
 
 /** `peer link <name> [--cap N]` */
 export async function cmdPeerLink(e: LinkEnv, name: string, cap: number | undefined): Promise<number> {
   const { env, io } = e
-  const existing = readInboundPeers(env.home).find((p) => p.name === name)
+  const list = readInboundPeersChecked(env.home)
+  if (list === undefined) return fail(io, LIST_UNREADABLE)
+  const existing = list.find((p) => p.name === name)
   const used = `${name} was already linked or its code was used; run talos-app peer remove ${name} and link again.`
   // Decided from the local record alone, before any relay call (the collect route consumes what it hands over): a code that is still
   // waiting (out, or redeemed and not yet picked up) is never replaced; one past its time that the poll has not closed yet fails closed.
@@ -188,7 +194,9 @@ export async function cmdPeerAccept(
   // all local refusals come before any network call
   const file = e.config()
   const cfg = file.load()
-  if (cfg.peers.some((p) => p.name === name) || readInboundPeers(env.home).some((p) => p.name === name))
+  const list = readInboundPeersChecked(env.home)
+  if (list === undefined) return fail(io, LIST_UNREADABLE)
+  if (cfg.peers.some((p) => p.name === name) || list.some((p) => p.name === name))
     return fail(
       io,
       `this Talos already has a linked agent named "${name}". Pick another name with --name, or run "talos-app peer remove ${name}" first.`,
@@ -291,7 +299,12 @@ export async function cmdPeerAccept(
       ],
     }))
   } catch (err) {
-    removeInboundPeer(env.home, name)
+    // the clean-up always reaches undo(): removeInboundPeer throws when the list cannot be read
+    try {
+      removeInboundPeer(env.home, name)
+    } catch {
+      // nothing of ours is in a list we cannot read
+    }
     await store.delete(PEER_SECRET_SERVICE, peerSecretAccount(name)).catch(() => undefined)
     await undo()
     return fail(

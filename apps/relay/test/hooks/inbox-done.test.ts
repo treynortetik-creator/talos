@@ -113,3 +113,37 @@ describe('Restore: done -> read', () => {
     expect((await get(s, '?tab=priority')).items[0]).toMatchObject({ id: a, state: 'read' })
   })
 })
+
+describe('a read that waits on the item still being new', () => {
+  it('a late read cannot reopen a finished item, but a real Restore still can', async () => {
+    const s = setup()
+    await seed(s, [{ title: 'a', priority: 'high' }])
+    const id = (await get(s, '?tab=priority')).items[0]?.id as string
+    // another tab finishes it; this tab's earlier read (sent on open, while the item was new) arrives afterwards
+    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'done' }))
+    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'read', if_state: 'new' }))
+    expect((await get(s, '?state=done')).items.map((i) => i.id)).toEqual([id])
+    expect((await get(s, '?tab=priority')).items).toHaveLength(0)
+    // Restore sends no precondition
+    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'read' }))
+    expect((await get(s, '?state=done')).items).toHaveLength(0)
+    expect((await get(s, '?tab=priority')).items.map((i) => i.state)).toEqual(['read'])
+  })
+  it('a late read cannot wake a snoozed item, and its sender hears the wake time', async () => {
+    const s = setup()
+    await seed(s, [{ title: 'a', priority: 'high' }])
+    const id = (await get(s, '?tab=priority')).items[0]?.id as string
+    const until = '2099-01-01T08:00:00.000Z'
+    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'snoozed', snooze_until: until }))
+    const replies = await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'read', if_state: 'new' }))
+    expect(replies).toMatchObject([{ type: 'inbox.update', event_id: id, state: 'snoozed', snooze_until: until }])
+    expect((await get(s, '?tab=priority')).items).toMatchObject([{ state: 'snoozed', snooze_until: until }])
+  })
+  it('a read on a new item still applies', async () => {
+    const s = setup()
+    await seed(s, [{ title: 'a', priority: 'high' }])
+    const id = (await get(s, '?tab=priority')).items[0]?.id as string
+    await s.f.bus.injectAppFrame(upd({ event_id: id, state: 'read', if_state: 'new' }))
+    expect((await get(s, '?tab=priority')).items.map((i) => i.state)).toEqual(['read'])
+  })
+})

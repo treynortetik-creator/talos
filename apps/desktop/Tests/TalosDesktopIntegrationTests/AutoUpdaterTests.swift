@@ -300,6 +300,7 @@ struct AutoUpdaterTests {
       h.random = { [random] in random.get() }
       h.wall = { [wallShift] in Date().timeIntervalSince1970 + wallOffset + wallShift.get() }
       h.processStart = { [starts] pid in starts.get()[pid] }
+      h.processAwakeStart = { _ in 1000 }  // every swap began where the rig's awake clock does
       h.stopGroup = { [stopped] pid in stopped.edit { $0.append(pid) } }
       h.ownerActivity = { [owner] in owner.get() }
       h.healthy = { [healthyNow] in healthyNow.get() }
@@ -638,15 +639,11 @@ struct AutoUpdaterTests {
     r.clock.edit { $0 += 30 }
     u.tick()
     #expect(r.spawns.get().count == 1, "the second one starts the swap")
-    // the record's start is the swap's own (after the long prepare), so a swap still at work is not over its time at once
+    // the record's start is the swap's own, after the long prepare
     let pending = try JSONDecoder().decode(
       AutoUpdate.Pending.self, from: Data(contentsOf: URL(fileURLWithPath: r.home + "/auto-update/pending.json")))
     let started = try #require(ISOTime.parse(pending.started_at))
     #expect(started >= Date().timeIntervalSince1970 + AutoUpdate.applyCap - 60, "counted from the swap, not the prepare")
-    r.starts.set([999_999: 5.0])
-    var alive = pending
-    alive.helper_started = 5.0
-    #expect(AutoUpdate.helperAlive(alive, now: Date().timeIntervalSince1970 + AutoUpdate.applyCap) { r.starts.get()[$0] })
   }
 
   @Test func anOwnerMessageInTheNoticePostponesAndNothingMoves() throws {
@@ -1033,11 +1030,12 @@ struct AutoUpdaterTests {
     r.starts.set([4242: 77.5])
     var p = AutoUpdate.Pending(
       version: "1.5.0", old_version: "1.4.0", checkout: r.checkout, old_ref: "main", old_head: r.a, helper_pid: 4242,
-      started_at: ISOTime.string(Date().timeIntervalSince1970 - AutoUpdate.applyCap - 1), helper_started: 77.5)
+      started_at: ISOTime.string(Date().timeIntervalSince1970), helper_started: 77.5)
     p.commit = r.b
     try JSONEncoder().encode(p).write(to: URL(fileURLWithPath: r.home + "/auto-update/pending.json"))
     try Data("{}".utf8).write(to: URL(fileURLWithPath: r.home + "/auto-update/healthy-1.5.0.json"))
     let u = r.updater(version: "1.5.0")
+    r.clock.edit { $0 += AutoUpdate.applyCap + 1 }
     u.tick()
     #expect(r.stopped.get().isEmpty, "the swap that is about to say ok is never stopped")
   }
@@ -1068,9 +1066,10 @@ struct AutoUpdaterTests {
     r.starts.set([4242: 77.5])
     let p = AutoUpdate.Pending(
       version: "1.5.0", old_version: "1.4.0", checkout: r.checkout, old_ref: "main", old_head: r.a, helper_pid: 4242,
-      started_at: ISOTime.string(Date().timeIntervalSince1970 - AutoUpdate.applyCap - 1), helper_started: 77.5)
+      started_at: ISOTime.string(Date().timeIntervalSince1970), helper_started: 77.5)
     try JSONEncoder().encode(p).write(to: URL(fileURLWithPath: r.home + "/auto-update/pending.json"))
     let u = r.updater(version: "1.4.0")
+    r.clock.edit { $0 += AutoUpdate.applyCap + 1 }
     u.tick()
     #expect(r.stopped.get() == [4242], "its group is asked to stop")
     #expect(r.posts.get().isEmpty && r.head() == r.b, "it gets two minutes to put things back itself")
@@ -1078,6 +1077,28 @@ struct AutoUpdaterTests {
     u.tick()
     #expect(r.branch() == "main" && r.head() == r.a)
     #expect(r.posts.get() == ["Talos couldn't update to 1.5.0: the update stopped before it finished. It's still on 1.4.0."])
+  }
+
+  /// #2301: the lid closed a minute after the swap, and the app looks again (restarted, too) nine hours of wall time later. Only awake
+  /// time counts. The record has no awake-time field, as the old app writes it.
+  @Test(arguments: [(5.0, false), (AutoUpdate.applyCap + 1, true)])
+  func aNightAsleepDuringTheSwapIsNotTimeTheSwapUsed(awake: Double, stopped: Bool) throws {
+    let r = try Rig()
+    r.git(["fetch", "-q", "--tags", "origin"], in: r.checkout)
+    r.git(["checkout", "-q", "--detach", r.b], in: r.checkout)
+    try FileManager.default.createDirectory(atPath: r.home + "/auto-update", withIntermediateDirectories: true)
+    r.starts.set([4242: 77.5])
+    var p = AutoUpdate.Pending(
+      version: "1.5.0", old_version: "1.4.0", checkout: r.checkout, old_ref: "main", old_head: r.a, helper_pid: 4242,
+      started_at: ISOTime.string(Date().timeIntervalSince1970), helper_started: 77.5)
+    p.commit = r.b
+    try JSONEncoder().encode(p).write(to: URL(fileURLWithPath: r.home + "/auto-update/pending.json"))
+    r.updater(version: "1.5.0", healthy: false).tick()
+    #expect(r.stopped.get().isEmpty, "control: right after the start, nothing is stopped")
+    r.wallShift.set(9 * 3600)
+    r.clock.edit { $0 += awake }
+    r.updater(version: "1.5.0", healthy: false).tick()
+    #expect(r.stopped.get() == (stopped ? [4242] : []))
   }
 
   @Test func aPidUsedAgainIsNotTheSwap() throws {

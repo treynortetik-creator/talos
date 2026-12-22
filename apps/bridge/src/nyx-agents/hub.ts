@@ -5,7 +5,7 @@ import { supervisorFresh, threadSessionMode } from '@talos-app/protocol'
 import { z } from 'zod'
 import type { BridgeContext } from '../context.ts'
 import { peerInProcessTree } from '../permission/always-tools.ts'
-import { liveSdkWorker } from '../sdk-thread/live-worker.ts'
+import { hostedSdkWorker } from '../sdk-thread/live-worker.ts'
 import type { WorkersReader } from '../worker/files.ts'
 
 export const NyxHeaderLine = z.looseObject({
@@ -28,11 +28,11 @@ export function agentRoot(d: NyxHeaderDeps, agent: string): number | undefined {
   if (agent === 'main') return d.mainPids()[0]
   if (threadSessionMode(ctx.config.config, agent) !== 'dedicated') return undefined
   const file = d.workers.read()
-  if (!supervisorFresh(file, ctx.clock.now())) return undefined
-  const pane = file?.threads[agent]?.pane_pid ?? 0
-  if (pane > 1) return pane
-  const sdk = liveSdkWorker(ctx.paths.home, agent, ctx.clock.now())
-  return 'entry' in sdk ? sdk.entry?.pane_pid : undefined
+  const pane = supervisorFresh(file, ctx.clock.now()) ? file?.threads[agent] : undefined
+  // The reader merges the SDK runner's entries in; those are only a record, so an SDK child is proven by its parent and start time
+  // An unreadable pane entry in workers.json refuses the header on purpose: nothing can prove which process the thread runs in
+  if (pane && pane.runtime !== 'sdk' && pane.pane_pid > 1) return pane.pane_pid
+  return hostedSdkWorker(ctx.paths.home, agent, ctx.clock.now()).entry?.pane_pid
 }
 
 export async function nyxHeader(

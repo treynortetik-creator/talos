@@ -87,6 +87,10 @@ export type Pending = {
 }
 
 // Inbox Done/Snooze not yet acknowledged by the relay, newest per item; kept across reloads and sent on every `ready`.
-export type InboxPatch = { state?: 'new' | 'read' | 'snoozed' | 'done'; snoozeUntil?: string }
+export type InboxPatch = {
+  state?: 'new' | 'read' | 'snoozed' | 'done'
+  snoozeUntil?: string
+  ifState?: 'new' | 'read' | 'snoozed' | 'done'
+}
 /** How the relay answered a queued inbox change: took it, could not save it (try again), or refused it for good. */
 export type InboxOutcome = 'acked' | 'retry' | 'refused'

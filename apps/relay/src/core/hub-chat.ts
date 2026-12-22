@@ -20,6 +20,7 @@ export type ChatCtx = {
     alsoWrite?: () => void,
   ): StoredFrame | null
   sendApp(a: AppConn, frame: Record<string, unknown>): void
+  clearNeedsYou(threadId: string, since?: string): void
   fanOut(frame: Record<string, unknown>, onlyDeviceId?: string, except?: string): void
 }
 
@@ -36,6 +37,7 @@ export const chatFrames = {
     if (!stamped) return
     const message = ownerMessageFromFrame(frame, { seq: stamped.relay.seq, created_at: stamped.relay.received_at })
     this.fanOut(mkFrame(this.d.clock, 'message.stored', { client_msg_id: frame.client_msg_id, message }))
+    this.clearNeedsYou(frame.thread_id)
     return
   },
 }

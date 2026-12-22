@@ -703,18 +703,13 @@ describe('the session never inherits what steers the shell its hooks run in', ()
   )
 })
 
-describe('the rooted guards refusal and the computer-use deny hold together (kit-update rebased onto the screen helper)', () => {
-  onCaseExactTmp(
-    'a rooted session with a guards file is refused; a plain session still carries computer-use in deniedMcpServers',
-    () => {
-      const r = inputs({ rooted: true })
-      mkdirSync(join(r.talosHome, 'guards'), { recursive: true })
-      writeFileSync(join(r.talosHome, 'guards', 'settings.json'), '{}')
-      expect(() => buildWorkerSpec(r)).toThrow(/^forbidden_env.*guards file/)
-      const plain = settingsOf(buildWorkerSpec(inputs()))
-      expect(plain.deniedMcpServers).toContainEqual({ serverName: 'computer-use' })
-    },
-  )
+describe('the computer-use deny', () => {
+  onCaseExactTmp('a session with a guards file still carries computer-use in deniedMcpServers', () => {
+    const r = inputs()
+    mkdirSync(join(r.talosHome, 'guards'), { recursive: true })
+    writeFileSync(join(r.talosHome, 'guards', 'settings.json'), '{}')
+    expect(settingsOf(buildWorkerSpec(r)).deniedMcpServers).toContainEqual({ serverName: 'computer-use' })
+  })
 })
 
 describe('TALOS_APP_THREAD_STATE: set exactly when the thread-state hook is registered', () => {
@@ -732,20 +727,6 @@ describe('TALOS_APP_THREAD_STATE: set exactly when the thread-state hook is regi
       const s = buildWorkerSpec({ ...i, baseEnv: { ...i.baseEnv, TALOS_APP_THREAD_STATE: '1' } })
       expect(s.env.TALOS_APP_THREAD_STATE).toBeUndefined()
       expect(settingsOf(s).hooks?.SessionStart).toBeUndefined()
-    },
-  )
-  onCaseExactTmp(
-    'a rooted spec has the variable and the two hooks only with the state files, and never an allow rule',
-    () => {
-      const i = inputs({ rooted: true })
-      const bare = buildWorkerSpec(i)
-      expect(bare.env.TALOS_APP_THREAD_STATE).toBeUndefined()
-      expect(settingsOf(bare).hooks?.SessionStart).toBeUndefined()
-      const s = buildWorkerSpec({ ...i, permissionHook: hook(i, {}) })
-      expect(s.env.TALOS_APP_THREAD_STATE).toBe('1')
-      expect(settingsOf(s).hooks.SessionStart).toHaveLength(1)
-      expect(settingsOf(s).hooks.PreCompact).toHaveLength(1)
-      expect(settingsOf(s).permissions.allow).toBeUndefined()
     },
   )
 })
@@ -844,20 +825,17 @@ describe('a resume that runs the cut turn again (0.26): CLAUDE_CODE_RESUME_INTER
 describe('every worker mirrors Main’s auto-memory (autoMemoryDirectory, or autoMemoryEnabled: false)', () => {
   const MEMORY = '/home/alex/.claude/projects/-home-alex-agent/memory'
   const on = { autoMemoryEnabled: true, autoMemoryDirectory: MEMORY }
-  onCaseExactTmp(
-    'Main on: an agent-folder, an own-folder and a rooted worker all carry the folder and on, as given',
-    () => {
-      const own = tmp()
-      for (const over of [{}, { cwd: own }, { rooted: true }]) {
-        const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: on, ...over })))
-        expect(s.autoMemoryDirectory, JSON.stringify(over)).toBe(MEMORY)
-        expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(true)
-      }
-    },
-  )
+  onCaseExactTmp('Main on: an agent-folder and an own-folder worker both carry the folder and on, as given', () => {
+    const own = tmp()
+    for (const over of [{}, { cwd: own }]) {
+      const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: on, ...over })))
+      expect(s.autoMemoryDirectory, JSON.stringify(over)).toBe(MEMORY)
+      expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(true)
+    }
+  })
   onCaseExactTmp('Main off: every kind carries autoMemoryEnabled false and no folder', () => {
     const own = tmp()
-    for (const over of [{}, { cwd: own }, { rooted: true }]) {
+    for (const over of [{}, { cwd: own }]) {
       const s = settingsOf(buildWorkerSpec(inputs({ autoMemory: { autoMemoryEnabled: false }, ...over })))
       expect(s.autoMemoryEnabled, JSON.stringify(over)).toBe(false)
       expect(Object.hasOwn(s, 'autoMemoryDirectory')).toBe(false)
@@ -914,13 +892,10 @@ describe('shared-memory Edit rules: a worker in a folder of its own only', () =>
       }
     },
   )
-  onCaseExactTmp('agent folder: the channel tools only; rooted: none', () => {
+  onCaseExactTmp('agent folder: the channel tools only', () => {
     const a = inputs()
     expect(allowOf(a)).toEqual([...CHANNEL_TOOLS])
     expect(workerAllowRules(a)).toEqual([...CHANNEL_TOOLS])
-    const r = inputs({ rooted: true, cwd: tmp() })
-    expect(allowOf(r)).toBeUndefined()
-    expect(workerAllowRules(r)).toEqual([])
   })
   onCaseExactTmp('a rule the file does not carry fails the last check, and an extra one does too', () => {
     const base = inputs()
@@ -1094,7 +1069,7 @@ describe('the worker pane approves the project MCP server talos-app and no other
     claudePath: i.claudePath,
     cwd,
     settingSources: null,
-    rootedHookDir: null,
+    exactProjectMcp: true,
     inAgentFolder: true,
   })
   onCaseExactTmp('the agent folder: exactly talos-app', () => {
@@ -1134,9 +1109,6 @@ describe('the worker pane approves the project MCP server talos-app and no other
       expect(approved({ ...base, cwd: join(real, 'sub') })).toBeUndefined()
     },
   )
-  onCaseExactTmp('a Talos distro’s settings only narrow: none there', () => {
-    expect(approved(inputs({ rooted: true, cwd: tmp() }))).toBeUndefined()
-  })
   onCaseExactTmp('the last check refuses a wider or a missing approval (another server, all of them, or none)', () => {
     const i = inputs()
     const spec = buildWorkerSpec(i)
@@ -1158,22 +1130,18 @@ describe('checkProjectMcpApproval: what is valid for each kind of spec', () => {
   const no = (_c: string, detail: string): never => {
     throw new Error(detail)
   }
-  const run = (have: unknown, rooted: boolean | undefined) =>
+  const run = (have: unknown, exact: boolean | undefined) =>
     checkProjectMcpApproval(
       have === undefined ? {} : { enabledMcpjsonServers: have },
-      rooted,
-      rooted === false ? true : undefined,
+      exact,
+      exact === true ? true : undefined,
       no as never,
     )
-  it('a plain worker (rooted false) carries exactly talos-app', () => {
-    expect(() => run(['talos-app'], false)).not.toThrow()
-    for (const bad of [undefined, [], ['github'], ['talos-app', 'github']]) expect(() => run(bad, false)).toThrow()
+  it('the supervisor’s own call (a worker in the agent folder) carries exactly talos-app', () => {
+    expect(() => run(['talos-app'], true)).not.toThrow()
+    for (const bad of [undefined, [], ['github'], ['talos-app', 'github']]) expect(() => run(bad, true)).toThrow()
   })
-  it('a Talos distro (rooted true) carries none: its settings only narrow', () => {
-    expect(() => run(undefined, true)).not.toThrow()
-    expect(() => run(['talos-app'], true)).toThrow(/Talos distro/)
-  })
-  it('the planner’s internal call (distro unknown): present must be exact, absent is let through', () => {
+  it('the builder’s internal call: present must be exact, absent is let through', () => {
     expect(() => run(undefined, undefined)).not.toThrow()
     expect(() => run(['talos-app'], undefined)).not.toThrow()
     for (const bad of [[], ['github'], ['talos-app', 'github']]) expect(() => run(bad, undefined)).toThrow()

@@ -61,12 +61,75 @@ export const title = (name: string, reason: string, cardTap: boolean): string =>
 export const SUMMARY = (n: number, cardTap: boolean): string =>
   cardTap ? 'Your answer on a card is waiting.' : n === 1 ? 'Your message is waiting.' : `${n} messages are waiting.`
 
+/** What a card adds when the thread's screen is the cause (`deadline_refused`: Talos cannot type into it): why, and that Restart fixes it. */
+const screenWords = (name: string, reason: string): string =>
+  reason === 'deadline_refused'
+    ? ` Something on its screen is one Talos doesn't recognise, so Talos can't send it messages. Restarting it usually fixes this and keeps the conversation. Restart is in ${name}'s settings, under "Its own agent".`
+    : ''
+
 export const BODY = {
-  message: (name: string, n: number, canWait: boolean): string =>
-    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}. Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}`,
-  cardTap: (name: string): string =>
-    `Your answer on a card is waiting for ${name}. Main can be told what you chose, or you can drop it.`,
+  message: (name: string, n: number, canWait: boolean, reason: string): string =>
+    `${n === 1 ? 'Your message is' : `Your ${n} messages are`} waiting in ${name}.${screenWords(name, reason)} Main can take ${n === 1 ? 'it' : 'them'} instead.${canWait ? ' Or keep waiting for the thread.' : ''}`,
+  cardTap: (name: string, reason: string): string =>
+    `Your answer on a card is waiting for ${name}.${screenWords(name, reason)} Main can be told what you chose, or you can drop it.`,
 } as const
+
+/** Where the messages of a card ended up when it closes: `n` of them, and the thread that read them or that they wait for now. */
+export type Outcome =
+  | { what: 'taken' | 'resent' | 'dropped' | 'too_old' | 'gone'; n: number }
+  | { what: 'answered' | 'waiting'; n: number; name: string }
+
+/** One message of a card, or several that all ended the same way. */
+function oneOutcome(o: Outcome): string {
+  const one = o.n === 1
+  switch (o.what) {
+    case 'taken':
+      return RESULT.taking(o.n)
+    case 'answered':
+      return RESULT.answered(o.name)
+    case 'resent':
+      return one ? 'It was sent again.' : 'They were sent again.'
+    case 'waiting':
+      return `${one ? 'It is' : 'They are'} now waiting for ${o.name}'s own session.`
+    case 'dropped':
+      return RESULT.dropped
+    case 'too_old':
+      return RESULT.tooOld
+    case 'gone':
+      return one ? RESULT.gone : 'They are no longer waiting.'
+  }
+}
+
+/** One part of a card whose messages ended in different ways, with its count. */
+function partOutcome(o: Outcome): string {
+  const were = `${o.n} ${o.n === 1 ? 'was' : 'were'}`
+  const are = `${o.n} ${o.n === 1 ? 'is' : 'are'}`
+  switch (o.what) {
+    case 'taken':
+      return `Main is taking ${o.n}.`
+    case 'answered':
+      return `${o.name} answered ${o.n}.`
+    case 'resent':
+      return `${were} sent again.`
+    case 'waiting':
+      return `${are} now waiting for ${o.name}'s own session.`
+    case 'dropped':
+      return `${were} dropped.`
+    case 'too_old':
+      return `${o.n} waited a day, so ${o.n === 1 ? 'it was' : 'they were'} dropped.`
+    case 'gone':
+      return `${are} no longer waiting.`
+  }
+}
+
+/** What a card says when its messages have all left it: what became of each, never "Answered" for one nobody read. */
+export function outcome(parts: readonly Outcome[]): string {
+  const [a, b] = parts
+  if (!a) return RESULT.gone
+  if (!b) return oneOutcome(a)
+  if (parts.length === 2 && a.what === 'taken' && b.what === 'answered') return RESULT.mixed(a.n, b.name)
+  return parts.map(partOutcome).join(' ')
+}
 
 /** What the card says after a tap. */
 export const RESULT = {
@@ -105,4 +168,4 @@ export const handOverGivenUp =
 
 /** The plain line when the card cannot be shown: never silent. */
 export const plainLine = (name: string, reason: string): string =>
-  `${name} can't answer right now (${reasonWords(reason)}). Your message is waiting.`
+  `${name} can't answer right now (${reasonWords(reason)}). Your message is waiting.${screenWords(name, reason)}`

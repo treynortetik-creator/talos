@@ -6,6 +6,7 @@ import { MemoryRootId } from '@talos-app/protocol'
 import { realClock } from '../clock.ts'
 import { type BridgeEnv, paths } from '../config.ts'
 import { ConfigFile } from '../config-file.ts'
+import { readJsonFile } from '../fsutil.ts'
 import { nullLogger } from '../log.ts'
 import { say } from '../owner-words.ts'
 import {
@@ -316,8 +317,16 @@ function setRoot(env: BridgeEnv, args: string[], io: MemoryIO): number {
     return 2
   }
   const wanted = slug(name, new Set())
-  const matches = (r: Pick<MemoryRootCfg, 'id' | 'label'>) => r.label === name || r.id === wanted
-  const existing = loadMemoryConfig(env.home, matches)
+  // The root named: an exact label first, then an exact stored id, and only then the id the name would be given. Two labels
+  // can make the same id ("Project Notes", "Project-Notes"), so a derived id must never win over what was typed exactly.
+  const pick = <T extends Pick<MemoryRootCfg, 'id' | 'label'>>(roots: T[]): T | undefined =>
+    roots.find((r) => r.label === name) ?? roots.find((r) => r.id === name) ?? roots.find((r) => r.id === wanted)
+  // Only the root that will be changed may have a missing folder; which one that is is decided on the raw list, by the same rule.
+  const list = (readJsonFile(memoryJsonPath(env.home)) as { roots?: unknown } | null | undefined)?.roots
+  const named = Array.isArray(list)
+    ? pick(list.filter((r): r is MemoryRootCfg => typeof r?.id === 'string' && typeof r?.label === 'string'))?.id
+    : undefined
+  const existing = loadMemoryConfig(env.home, (r) => r.id === named)
   if (!existing.ok && !('missing' in existing && existing.missing)) {
     io.err(`${memoryJsonPath(env.home)} is there but not usable (${existing.message}); not changed`)
     return 1
@@ -358,7 +367,7 @@ function setRoot(env: BridgeEnv, args: string[], io: MemoryIO): number {
   const base: MemoryConfig = existing.ok
     ? existing.config
     : { version: 1, enabled: true, agent_dir: agentDir, roots: [], max_file_kb: DEFAULT_MAX_FILE_KB }
-  const hit = base.roots.find(matches)
+  const hit = pick(base.roots)
   const roots: MemoryRootCfg[] = hit
     ? base.roots.map((r) => (r === hit ? { ...r, path: rel } : r))
     : [

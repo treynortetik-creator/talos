@@ -2,6 +2,7 @@
 // may show.
 import { actCertAppOnly, type CardT, cardNotice } from '@talos-app/protocol'
 import type { Clock, Logger, RichPushInput } from '../services.ts'
+import { type AppConn, PRESENCE_WINDOW_MS } from './hub-types.ts'
 
 export function errName(e: unknown): string {
   return e instanceof Error ? e.name : 'error'
@@ -126,4 +127,14 @@ export class HubTimers {
   get size(): number {
     return this.live.size
   }
+}
+
+/**
+ * Someone is at a screen right now: an authed socket that is visible AND showed activity within the presence window
+ * (PRESENCE_WINDOW_MS). A tab left open on a Mac, or a screen left on with nobody there, stops muting pushes once the
+ * window passes. An older app that never reports activity counts for at most one window after its last visibility frame.
+ */
+export function someoneAtScreen(apps: Iterable<AppConn>, now: number, window = PRESENCE_WINDOW_MS): boolean {
+  for (const a of apps) if (a.authed && !a.limited && a.visible && now - a.activeAt < window) return true
+  return false
 }

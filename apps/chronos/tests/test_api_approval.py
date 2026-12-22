@@ -326,7 +326,8 @@ class Migrate(unittest.TestCase):
             api(e, ["migrate"], stdin="y\n")
             out, r = api(e, ["migrate"], stdin="")
             self.assertEqual((out["approved"], out["held"]), ([], []))
-            self.assertNotIn("Approve", r.stderr.split("Chronos jobs on this Mac:")[-1].split("\n", 3)[-1] if False else "")
+            self.assertIn("Chronos jobs on this Mac:", r.stderr)
+            self.assertNotIn("[y/N]", r.stderr)     # every question ends with it
         finally:
             e.cleanup()
 

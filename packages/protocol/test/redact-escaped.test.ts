@@ -57,3 +57,29 @@ describe('redact: passphrase flags', () => {
     expect(redact('ssh-keygen -p -N NewZq8rT2 -P OldZq8rT2 -f k')).not.toMatch(/Zq8rT2/)
   })
 })
+
+describe('redact: ssh-keygen passphrase rule follow-ups (#2019)', () => {
+  it('stops at && and keeps the next command (R3-1)', () => {
+    const out = redact('ssh-keygen -N Zq8rT2vB6nM -f k && scp -P 2222 k.pub h:')
+    expect(out).not.toContain('Zq8rT2')
+    expect(out).toContain('scp -P 2222 k.pub h:')
+  })
+  it('stops at ; and keeps the next command (R3-1)', () => {
+    const out = redact('ssh-keygen -N Zq8rT2vB6nM -f k ; rsync -P src dst')
+    expect(out).not.toContain('Zq8rT2')
+    expect(out).toContain('rsync -P src dst')
+  })
+  it('cuts a third value, also past a quoted comment that holds a flag-looking word (R3-2)', () => {
+    const out = redact('ssh-keygen -p -f k -C "ci -Prod" -P OldZq8rT2 -N NewZq8rT2')
+    expect(out).not.toContain('OldZq8rT2')
+    expect(out).not.toContain('NewZq8rT2')
+    expect(out).toContain('-p -f k -C "ci -P') // the word in the comment may be cut too: that is an over-cut taken over a leak
+    const three = redact('ssh-keygen -N Aa1Bb2Cc -P Dd3Ee4Ff -N Gg5Hh6Ii')
+    expect(three).not.toMatch(/Aa1Bb2|Dd3Ee4|Gg5Hh6/)
+  })
+  it('cuts a JSON-escaped quoted value, spaces and all', () => {
+    const p = redact('{"cmd":"ssh-keygen -p -f k -P \\"old pw Zq8\\" -N \\"new pw Yr9\\""}')
+    expect(p).not.toMatch(/old pw|Zq8|new pw|Yr9/)
+    expect(redact('ssh-keygen -N \\"my pass Zq8\\" -f k')).not.toMatch(/my pass|Zq8/)
+  })
+})

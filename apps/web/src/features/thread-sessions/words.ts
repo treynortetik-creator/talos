@@ -2,7 +2,7 @@
 // owner and for what, working since when, why it stopped. One table, so the thread list row, the header sheet and the tests
 // all read the same words. `short` fits one line of a phone row; `long` is the sheet's sentence; `step` is what to do at the Mac.
 import type { Host, WorkerStatusItemT } from '@talos-app/protocol'
-import { PC_ANSWER, placeWords } from '../../lib/hostWords.ts'
+import { placeWords } from '../../lib/hostWords.ts'
 import { workerErrorText } from './store.ts'
 
 export type SessionTone = 'needs' | 'working' | 'long' | 'idle' | 'parked' | 'failed' | 'offline' | 'none'
@@ -105,12 +105,9 @@ function live(i: SessionWordsInput, item: WorkerStatusItemT): SessionWords {
       tone: 'needs',
       short: "Needs you · Talos can't send it messages",
       long: `${sinceWords(at(n.since))}something on its screen is one Talos doesn't recognise, so Talos can't send it messages. If it stays that way, your messages wait for it, and you can ask Main to take them.`,
-      ...(n.step ? { step: n.step } : {}),
+      // the app's own words, not the bridge's `step`: an older bridge's does not say Restart
+      step: 'Restarting it usually fixes this and keeps the conversation. Tap Restart in this thread’s settings, under "Its own agent".',
     }
-  }
-  if (n && i.host === 'windows') {
-    // the PC has no window to answer it in yet (Titan): say so, never "at your computer"
-    return { tone: 'needs', short: `Needs you · ${n.kind}`, long: PC_ANSWER, ...(n.step ? { step: n.step } : {}) }
   }
   if (n) {
     return {

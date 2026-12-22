@@ -153,6 +153,19 @@ export class StatusTimers {
       this.setIdle(s.thread_id)
     }
   }
+  /**
+   * The owner dealt with what the agent marked `needs_you` (its `set_status`): an owner message the relay accepted in that
+   * thread, or Mark done. The callers run as the frame is taken, so the order is the relay's own: a mark that comes after the
+   * message is set after this ran, and stays, whatever the Mac's clock wrote in `since`. Mark done passes the `since` of the
+   * mark it was made on, matched as a name and never compared as a time: a newer mark is another one, and stays.
+   * A wait of the session itself (sign-in, usage limit, a held start) is in `workers.status`, not here, and ends with its cause.
+   */
+  clearNeedsYou(threadId: string, since?: string): void {
+    const cur = this.d.store.getStatus(threadId)
+    if (cur?.state !== 'needs_you') return
+    if (since !== undefined && Date.parse(since) !== Date.parse(cur.since)) return
+    this.setIdle(threadId)
+  }
   setIdle(threadId: string): void {
     const status = { thread_id: threadId, state: 'idle' as const, since: new Date(this.d.clock.now()).toISOString() }
     this.d.store.setStatus(status)

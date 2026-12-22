@@ -85,7 +85,17 @@ export async function landFleet(
   // another session's words reached this machine: recorded as a lead's hand-off to Main is (worker/handoff.ts), before it is handed
   // over, so the owner-asked gates see it whatever happens next; the emit also sets the outside-text mark (trust.ts noteOutsideText)
   ledger.noteFleetSpoke({ msg_id: msg.id, peer, thread: lead, chain: a.chain, at: now })
-  await svc.row(`From ${peer} (fleet ${label}, job ${job}): ${glimpse(msg.text)}`, label, `${peer} → Talos`, thread)
+  // the row once: a retry after a failed hand-over must not show the owner the same line again, but one that did not get posted is
+  // posted on a later try (the mark is on disk, in the ledger, and tied to the row itself, not to the message being recorded)
+  if (!ledger.rowPosted(msg.id)) {
+    const posted = await svc.row(
+      `From ${peer} (fleet ${label}, job ${job}): ${glimpse(msg.text)}`,
+      label,
+      `${peer} → Talos`,
+      thread,
+    )
+    if (posted) ledger.markRowPosted(msg.id)
+  }
   await ctx.emit(note)
   if (label !== 'TASK') ledger.answerJob(job, 'out', label, now)
   return true

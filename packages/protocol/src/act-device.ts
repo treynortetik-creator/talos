@@ -12,6 +12,7 @@
 //
 // A verifier cannot prove a key lives in a Secure Enclave; the certificate only says the device key vouched for it.
 import { z } from 'zod'
+import { cardWords } from './card-words.ts'
 import { CLI_FIELD_KEY } from './config-propose.ts'
 import { b64urlEncode } from './encoding.ts'
 import { DeviceId, IsoTs } from './ids.ts'
@@ -73,14 +74,17 @@ export const APP_SIGNED_PAYLOADS = [
 
 /**
  * True for a card a notification cannot approve whatever signed the tap: a menu card (its answer is a chosen button, which
- * one Approve cannot say), a permission card the app shows no Allow on (a repeated request id), and the bridge's own cards
+ * one Approve cannot say), a permission card the app shows no Allow on (a repeated request id), any
+ * card with words the notification takes out as a link code (a yes would cover them unseen), and the bridge's own cards
  * that need the app's signed frame (a screen consent, which the Mac app verifies itself; a permission-mode change;
- * talos-app commands; the bridge's resend and address questions; and a Slack reply, whose approved text a notification cannot show in full). Every card kind an agent can make is answerable.
+ * talos-app commands; the bridge's resend and address questions; and a Slack reply, whose approved text a notification cannot show in full). Every card kind an agent can make is answerable
+ * when none of its words are taken out.
  */
 export function actCertAppOnly(card: Omit<PermissionAllowView, 'state'>): boolean {
   if (card.kind === 'dialog' || card.fields.some((f) => f.key === CLI_FIELD_KEY)) return true
   // a card the Mac's ledger holds is pending, so it is judged as such (the Mac's copy carries no state)
   if (card.kind === 'permission' && !permissionCardAllowsPrimary({ ...card, state: 'pending' })) return true
+  if (cardWords(card).hides) return true
   const p = card.payload as Record<string, unknown> | null | undefined
   return (
     typeof p === 'object' && p !== null && APP_SIGNED_PAYLOADS.some((k) => typeof p[k] === 'object' && p[k] !== null)

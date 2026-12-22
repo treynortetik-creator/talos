@@ -330,8 +330,8 @@ public enum BoxFrame {
   static let remoteMarker = "/rc"
 
   /// The auto-updater's notice Claude Code draws on a status row (issue 1586's real capture: `✔ Update installed · Restart to update`, older builds
-  /// `… to apply`): a part `✔ Update installed` (or `✓`) with, straight after it, `Restart to update` or `Restart to apply`, or as the LAST part of the
-  /// row that one cut at the pane's edge (`Restart t…`: at least `Restart t`, then `…`). Only the pair is known, once on a row: either part alone,
+  /// `… to apply`; 2.1.354 `/restart to apply`, issue 2429): a part `✔ Update installed` (or `✓`) with, straight after it, one of `restartWords`, or
+  /// as the LAST part of the row one of them cut at the pane's edge (`Restart t…`: at least 9 characters, then `…`). Only the pair is known, once on a row: either part alone,
   /// a second pair, or other words give no known part. Returns `ps` without the pair, and whether there was one.
   static func withoutUpdateNotice(_ ps: [String]) -> (parts: [String], notice: Bool) {
     guard let i = ps.firstIndex(where: { matches(updateInstalled, jsTrim($0)) }), i + 1 < ps.count else { return (ps, false) }
@@ -347,7 +347,7 @@ public enum BoxFrame {
     return (out, true)
   }
   static let updateInstalled = try! NSRegularExpression(pattern: #"^[✔✓] Update installed\z"#)
-  static let restartWords = ["Restart to update", "Restart to apply"]
+  static let restartWords = ["Restart to update", "Restart to apply", "/restart to apply"]
 
   /// `ps` without a last part that is the Remote Control marker (`remoteMarker`), when other parts come before it.
   static func withoutRemoteMarker(_ ps: [String]) -> [String] {

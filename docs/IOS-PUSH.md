@@ -21,6 +21,7 @@ Everything below is inert until the four `APNS_*` variables exist on the relay: 
   the browser), so on the APNs path every thread except the built-in General and Inbox reads "a thread", and no thread id appears
   anywhere in it (not in the alert, the deep link, the grouping id or the collapse id). Instead the relay puts in an opaque,
   random reference; tapping opens `/open/<reference>`, the signed-in app asks the relay what it means, and goes to that thread.
+  If the relay cannot be asked (no signal, a restart), the app stays on "Opening…" and asks again; only a reference the relay does not know goes to the start page.
   A card keeps its own deep link (card ids are random). The Apple payload uses fixed strings only: the title is always "Talos"
   (never the agent's name), and General and Inbox are the words "General" and "Inbox", never the names in the config, so a renamed
   General or a renamed agent never reaches Apple. **Show thread names (Settings > Notifications) governs browser notifications and, for a phone that turned message text on, the thread name inside the seal** (never the Apple-visible part),
@@ -98,7 +99,7 @@ What the phone has to do, and what each side checks:
    key per push, bound to the device, kind, card and a random push id. The alert stays the fixed phrase (it is what shows if
    the extension cannot open the seal or the seal would push the body past 3900 bytes). The sealed words for a card come from
    `cardNotice`: title, summary, destination, body, fields, warning and the button label, with invisible and direction-changing
-   characters made visible. The card id and hash ride in the seal for every card a notification can
+   characters made visible and link codes taken out (`cardWords`; a card that had one is answered in the app only). The card id and hash ride in the seal for every card a notification can
    approve; the risk rides with them only when that text is the whole card.
 3. **Reply.** The extension only shows the words and picks the buttons. Pressing Reply (the phone must be unlocked) wakes the app in the background, which signs and posts `native.act` to `POST /api/native/act` with no cookie. The credential is the chain device key
    to grant to action key. The relay checks it, claims the action id (a retry of the same bytes is answered "done", the same id

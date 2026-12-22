@@ -819,10 +819,17 @@ describe('type_command on Main running on the SDK (#1469)', () => {
   )
 
   test('a refused /model in a thread Main answers gets no note (nothing changed)', async () => {
-    const t = setup(panes().io, { main: { home: mainHome(), answer: () => ({ ok: false, text: 'Pick a model.' }) } })
-    const c = t.run({ thread_id: 'loose', command: 'model', args: 'x y' })
+    const asked: string[] = []
+    const answer = (r: { text: string }) => {
+      asked.push(r.text)
+      return { ok: false, text: 'Main could not change its model.' }
+    }
+    const t = setup(panes().io, { main: { home: mainHome(), answer } })
+    // a model on the owner's list, so the bridge lets it through and the refusal is Main's own (#2046)
+    const c = t.run({ thread_id: 'loose', command: 'model', args: 'haiku' })
     await waitFor(() => c.finished(), 4000, 'result')
-    expect(t.result(c.id)).toMatchObject({ ok: false, text: 'Pick a model.' })
+    expect(asked).toEqual(['/model haiku'])
+    expect(t.result(c.id)).toMatchObject({ ok: false, text: 'Main could not change its model.' })
   })
 
   test.each([

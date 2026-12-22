@@ -1,6 +1,7 @@
 // The `ready` frame: what a socket is told on connecting (policy, presence, features and, for an app, the owner's state).
 // Handler of the Hub class (hub.ts), which forwards to it.
 import {
+  type AgentConfigT,
   BRIDGE_STANDBY_FEATURE,
   CONFIG_PROPOSE_FEATURE,
   CUSTOM_THEMES_FEATURE,
@@ -20,7 +21,7 @@ import {
   WIDE_FEATURES_FEATURE,
   withLegacyMirror,
 } from '@talos-app/protocol'
-import type { DEFAULT_AGENT_CONFIG } from './default-config.ts'
+import { DEFAULT_AGENT_CONFIG } from './default-config.ts'
 import { relayFeatureList } from './features.ts'
 import { type HubDeps, LEGACY_PING_MS } from './hub-types.ts'
 import { mkFrame } from './util.ts'
@@ -30,7 +31,8 @@ export type ReadyCtx = {
   d: HubDeps
   readyExtras: Array<() => Record<string, unknown>>
   presence(): PresenceT
-  cfg(): Parameters<typeof withLegacyMirror>[0] | typeof DEFAULT_AGENT_CONFIG
+  /** The synced config as the Mac sent it (Hub.deviceConfig), or null before the first sync. */
+  deviceConfig(): AgentConfigT | null
   threads(): ThreadT[]
   /** The live Mac lists this feature in its hello. */
   bridgeHas(feature: string): boolean
@@ -77,11 +79,11 @@ export const readyFrames = {
       features: readyFeaturesFor(uncappedReadyFeatures(), readerFeatures, forApp),
     })
     if (!forApp) return base
-    const cfg = this.cfg()
+    const cfg = this.deviceConfig()
     return {
       ...base,
-      agent_config: withLegacyMirror(stripDeviceHidden(cfg)), // R1-1: an older app requires a top-level mirror; drop after the next release
-      threads: this.threads(),
+      agent_config: withLegacyMirror(stripDeviceHidden(cfg ?? DEFAULT_AGENT_CONFIG)), // R1-1: an older app requires a top-level mirror; drop after the next release
+      threads: cfg?.threads ?? this.threads(), // the web app shows this list: a thread's newer fields too
       open_cards: this.d.store.openCards(this.d.clock.now()),
       unread: this.d.store.unreadByThread(),
       read_upto: this.d.store.readByThread(),

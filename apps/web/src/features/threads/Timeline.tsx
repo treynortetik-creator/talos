@@ -7,6 +7,7 @@ import { dayLabel } from '../../lib/format.ts'
 import { byPlace, placeSeqOf } from '../../lib/historyPlace.ts'
 import { editingInside } from '../../lib/keyboardViewport.ts'
 import { playChatSound, unlockChatAudio } from '../../lib/platform.ts'
+import { heldShift, passPlaces, sweepPlaces } from '../../lib/pressArm.ts'
 import { useFeature } from '../../lib/v2Client.ts'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../../ui/dialog.tsx'
 import { RowErrorBoundary, rowRevision } from '../../ui/ErrorBoundary.tsx'
@@ -20,7 +21,7 @@ import { useRelayNow } from '../cards/util.ts'
 import { isCovered, whenUncovered } from '../look/idle/cover.ts'
 import { hasSdkSession, useThreadSessionsController } from '../thread-sessions/store.ts'
 import { ImageViewer, useVoiceOrder, VoiceOrderContext } from './Attachments.tsx'
-import { shownChoicesId } from './ChoiceButtons.tsx'
+import { shownChoicesIds } from './ChoiceButtons.tsx'
 import {
   FOLLOW_NEW_TEXT,
   isFollowing,
@@ -116,18 +117,17 @@ export function orderTimelineRows(messages: MessageT[], cards: CardT[], nowMs: n
     while (at > 0 && Date.parse((out[at - 1] as Row).at) > t) at--
     out.splice(at, 0, n)
   }
-  // A card kept at the bottom may have been created long before the newest message. Its row time is what the day heading
-  // reads, so it never goes earlier than the row above it: no "Yesterday" heading after "Today".
-  let floor = out.length > 0 ? Date.parse((out[out.length - 1] as Row).at) : Number.NEGATIVE_INFINITY
-  for (const r of local) {
+  out.push(...local)
+  // A row can be older than the row above it: a card kept at the bottom, or an owner message that waited in the outbox
+  // (it keeps the time Send was pressed, stored or not). The row time the day heading reads never goes earlier than the
+  // row above it, for every row: no "Yesterday" heading after "Today". The bubble keeps its own time.
+  let top = Number.NEGATIVE_INFINITY
+  return out.map((r) => {
     const t = Date.parse(r.at)
-    if (t < floor && (r.card || r.message?.kind === 'card')) out.push({ ...r, at: new Date(floor).toISOString() })
-    else {
-      out.push(r)
-      floor = Math.max(floor, t)
-    }
-  }
-  return out
+    if (t < top) return { ...r, at: new Date(top).toISOString() }
+    if (t > top) top = t
+    return r
+  })
 }
 
 /** Key of the oldest stored message row: it changes on every page of older messages, even when a card stays first. */
@@ -388,6 +388,7 @@ export function Timeline({
     const top = keepPlace(a, el.scrollHeight)
     if (top !== a.top) {
       el.scrollTop = top
+      sweepPlaces(true)
       anchor.current = null
     }
   }, [rows[0]?.key, firstStoredKey, scrollRef])
@@ -398,9 +399,63 @@ export function Timeline({
     lastTop.current = el.scrollTop
     leftEnd.current = false
     stick.current = true
+    held.current = false
+    finger.current = false
+    sweepPlaces(true)
     setAway(false)
     setFresh(0)
   }, [])
+
+  // Following new content must not move an answer button the owner has in view, and nothing moves under a finger that is
+  // down: such a button is kept where it is (content growing above it scrolls along) and Jump offers what came below.
+  const finger = useRef(false)
+  const held = useRef(false)
+  const follow = useCallback(
+    (el: HTMLDivElement) => {
+      const shift = heldShift(el)
+      if (shift === null && !finger.current) return pinToBottom(el)
+      if (shift) {
+        el.scrollTop += shift
+        turnScrollTop.current = el.scrollTop // our own scroll: it says nothing about the owner leaving the end
+        sweepPlaces(true)
+      }
+      // also when the browser's own anchoring moved it down; a move up that is not ours is the owner's, and onScroll must see it
+      lastTop.current = shift ? el.scrollTop : Math.max(lastTop.current, el.scrollTop)
+      stick.current = true
+      held.current = !atBottom(el)
+      if (held.current) setAway(true)
+    },
+    [pinToBottom],
+  )
+  const lifted = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(lifted.current), [])
+  const fingerDown = () => {
+    clearTimeout(lifted.current)
+    finger.current = true
+  }
+  const fingerUp = () => {
+    if (!finger.current) return
+    finger.current = false
+    // after the click this lift makes, which is aimed at what is under the finger now
+    lifted.current = setTimeout(() => {
+      if (viewerOpen.current || Date.now() - expandedAt.current < OWN_CHANGE_MS) return
+      const el = scrollRef.current
+      if (el && stick.current && !leftEnd.current && !editingInside(el)) follow(el)
+    }, 50)
+  }
+
+  // A touch ends at the element it began on. When a new row replaced that element the end never bubbles up here, so it is
+  // listened for there.
+  const liftOf = (target: EventTarget) => {
+    const done = (e: Event) => {
+      if (e.type === 'touchend' && (e as TouchEvent).touches?.length > 0) return
+      target.removeEventListener('touchend', done)
+      target.removeEventListener('touchcancel', done)
+      fingerUp()
+    }
+    target.addEventListener('touchend', done)
+    target.addEventListener('touchcancel', done)
+  }
 
   // Opening a thread always lands on its newest row. This component stays mounted when the route changes thread, so the
   // previous thread's scroll offset, "left the end" flags and held reading place would otherwise carry over to the next
@@ -410,6 +465,7 @@ export function Timeline({
   useLayoutEffect(() => {
     anchor.current = null
     turnScrollTop.current = null
+    finger.current = false
     const el = scrollRef.current
     if (el) pinToBottom(el)
   }, [threadId])
@@ -433,8 +489,9 @@ export function Timeline({
       setAway(true)
       return
     }
-    pinToBottom(el)
-  }, [rows.length, scrollRef, pinToBottom])
+    if (justSent) pinToBottom(el)
+    else follow(el)
+  }, [rows.length, scrollRef, pinToBottom, follow])
 
   // Rows that arrive while the owner is scrolled away are counted on the jump button.
   useLayoutEffect(() => {
@@ -462,12 +519,12 @@ export function Timeline({
       }
       // Leave an expanded row where the owner opened it.
       if (Date.now() - expandedAt.current < OWN_CHANGE_MS) return
-      pinToBottom(el)
+      follow(el)
     })
     ro.observe(el)
     ro.observe(body)
     return () => ro.disconnect()
-  }, [scrollRef, pinToBottom])
+  }, [scrollRef, pinToBottom, follow])
 
   // A new open restarts history paging. The unread line marks a row without moving the viewport.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the open starts over with `generation`
@@ -485,6 +542,7 @@ export function Timeline({
     stick.current = false
     leftEnd.current = true
     el.scrollIntoView({ block: 'center' })
+    sweepPlaces(true)
     el.classList.add('highlight-pulse')
     const t = setTimeout(() => el.classList.remove('highlight-pulse'), 1200)
     return () => clearTimeout(t)
@@ -499,11 +557,12 @@ export function Timeline({
       stick.current = isFollowing(el)
     }
     if (atBottom(el)) leftEnd.current = false
-    else if (el.scrollTop < lastTop.current) leftEnd.current = true
+    else if (el.scrollTop < lastTop.current || (held.current && el.scrollTop > lastTop.current)) leftEnd.current = true
     lastTop.current = el.scrollTop
     // The jump button has a wider threshold than the layout pin.
     const nearBottom = isNearBottom(el)
-    setAway(!nearBottom)
+    if (atBottom(el)) held.current = false
+    setAway(!nearBottom || held.current)
     if (nearBottom) setFresh(0)
     // Near the top with more behind it: fetch the next page before the owner hits the wall.
     if (el.scrollTop < NEAR_TOP_PX && hasMore && older === 'idle' && rows.length > 0) void loadOlder()
@@ -516,6 +575,7 @@ export function Timeline({
     )
     if (!el || !node) return
     node.scrollIntoView({ block: 'start', behavior: 'instant' })
+    sweepPlaces(true)
     const atEnd = isNearBottom(el)
     stick.current = atEnd
     leftEnd.current = !atEnd
@@ -530,6 +590,7 @@ export function Timeline({
   const jump = (e: React.MouseEvent<HTMLButtonElement>) => {
     const el = scrollRef.current
     if (!el) return
+    passPlaces(el)
     pinToBottom(el)
     // Keyboard use: the button is about to unmount, so keep focus in the thread. A tap never took focus off the box
     // (onMouseDown below), and it must stay there or the on-screen keyboard closes.
@@ -605,7 +666,7 @@ export function Timeline({
   const lastAgent = [...messages].reverse().find((m) => m.author === 'agent')
 
   // buttons wait for this run's first `ready`: a cached snapshot can hold a question already answered elsewhere
-  const choicesId = shownChoicesId(messages, readySeq !== undefined && connection === 'online')
+  const choicesIds = shownChoicesIds(messages, readySeq !== undefined && connection === 'online')
   let prevDay = ''
   return (
     <VoiceOrderContext.Provider value={order}>
@@ -615,7 +676,17 @@ export function Timeline({
           label="Messages"
           ref={scrollRef}
           onScroll={onScroll}
+          onTouchStart={(e) => {
+            fingerDown()
+            liftOf(e.target)
+          }}
+          onTouchEnd={(e) => e.touches.length === 0 && fingerUp()}
+          onTouchCancel={fingerUp}
+          onPointerDown={(e) => e.pointerType !== 'touch' && e.button === 0 && fingerDown()}
+          onPointerUp={(e) => e.pointerType !== 'touch' && fingerUp()}
+          onPointerLeave={(e) => e.pointerType !== 'touch' && fingerUp()}
           onClickCapture={(event) => {
+            finger.current = false // a click: the press is over, also when its release was not reported here
             if (event.target instanceof Element && event.target.closest('summary, [aria-expanded]')) {
               expandedAt.current = Date.now()
             }
@@ -713,7 +784,7 @@ export function Timeline({
                           inbox={message.kind === 'event' || message.author === 'hook' ? inbox : NO_INBOX}
                           onOpenImage={openImage}
                           onOpenItem={openItem}
-                          choicesOpen={!grey && message.id === choicesId}
+                          choicesOpen={!grey && choicesIds.includes(message.id)}
                           repeat={r.repeat}
                           onRewind={canRewind ? startRewind : undefined}
                         />

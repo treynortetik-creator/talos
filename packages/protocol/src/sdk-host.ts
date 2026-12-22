@@ -362,6 +362,6 @@ export interface SdkHostPort {
   /** The CLI launch plan the SDK options are built from (the host supplies it, so a session starts from the plan a pane would get). */
   plan(o: WorkerPlanRequest): WorkerPlan
   /** One system row into a thread, for what the owner should know. */
-  post(thread: string, text: string): Promise<WorkerPostOutcome>
+  post(thread: string, text: string, quiet?: boolean): Promise<WorkerPostOutcome>
   audit(event: string, fields?: Record<string, string>): void
 }

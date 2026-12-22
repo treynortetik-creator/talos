@@ -4,6 +4,7 @@
 import { afterAll, expect, test } from 'bun:test'
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import {
+  existsSync,
   linkSync,
   mkdirSync,
   mkdtempSync,
@@ -20,12 +21,21 @@ import { snapshotFolder } from '../src/undo/snapshot.ts'
 
 /** Swaps two names for `secs` seconds with renameat2(RENAME_EXCHANGE) (macOS: renamex_np with RENAME_SWAP), the one call that has no moment with a name missing. */
 const FLIP = [
-  'import ctypes, sys, time',
+  'import ctypes, os, sys, time',
   'libc = ctypes.CDLL(None, use_errno=True)',
   'a, b, secs = sys.argv[1].encode(), sys.argv[2].encode(), float(sys.argv[3])',
+  'hold = sys.argv[4] if len(sys.argv) > 4 else ""',
   'end = time.time() + secs',
+  'n = 0',
   'while time.time() < end:',
   '    if (libc.renamex_np(a, b, 2) if sys.platform == "darwin" else libc.renameat2(-100, a, -100, b, 2)) != 0: sys.exit(3)',
+  // A rename moves the change time, which the copy checks (#2118): while the names swap, hardly any plain file is ever copied.
+  // So the test can ask for a hold: after an even count the plain file is back under its name, and it stays until the ask is gone.
+  '    n += 1',
+  '    if hold and n % 2 == 0 and os.path.exists(hold):',
+  '        open(hold + ".on", "w").close()',
+  '        while os.path.exists(hold) and time.time() < end: time.sleep(0.001)',
+  '    time.sleep(0.0005)',
 ].join('\n')
 
 const root = mkdtempSync(join(tmpdir(), 'talos-undo-race-'))
@@ -76,12 +86,14 @@ test.skipIf(!canSwap)(
     writeFileSync(join(folder, 'x'), 'decoy decoy decoy\n')
     for (let i = 0; i < 200; i++) writeFileSync(join(folder, `filler-${i}.txt`), `filler ${i}\n`)
     const secs = t(10_000) / 1000
+    const hold = join(dir, 'hold')
     const flipper: ChildProcess = spawn('python3', [
       '-c',
       FLIP,
       join(folder, 'x'),
       join(dir, 'stage/alt'),
       String(secs + 2),
+      hold,
     ])
     const flipped = new Promise<void>((r) => flipper.on('exit', () => r()))
     const end = Date.now() + secs * 1000
@@ -99,8 +111,15 @@ test.skipIf(!canSwap)(
     let heldAfter = 0
     try {
       while (Date.now() < end) {
+        // every fourth point is taken while the plain file holds still, so the copy of it never rests on luck; the others race
+        const still = tried % 4 === 1
+        if (still) {
+          writeFileSync(hold, '')
+          while (!existsSync(`${hold}.on`) && Date.now() < end) await new Promise((r) => setTimeout(r, 1))
+        }
         const s = await snapshotFolder({ folder, thread: 'main', turn: 'm_1', fresh: true, undoDir })
         tried++
+        if (still) for (const f of [hold, `${hold}.on`]) rmSync(f, { force: true })
         if (s.state !== 'ready' || s.kind !== 'copy') continue
         ready++
         if (readdirSync(s.path).includes('x')) withX++

@@ -10,6 +10,7 @@ import { Link } from '../../../ui/link.tsx'
 import { Meander } from '../../../ui/Meander.tsx'
 import { ScrollRegion } from '../../../ui/ScrollRegion.tsx'
 import { ThreadIcon } from '../../../ui/ThreadIcon.tsx'
+import { useInstructionsDraft } from '../../thread-sessions/Instructions.tsx'
 import { useThreadForm } from '../manage/useThreadForm.ts'
 import { ActivityTab, InstructionsTab, MemoryTab, SchedulesTab, ToolsTab } from './OtherTabs.tsx'
 import { OverviewTab } from './OverviewTab.tsx'
@@ -72,6 +73,8 @@ export function ThreadOverviewPage({
   const summary = useSummary(thread)
   // one draft for the tabs that edit the thread's own fields (Instructions' topic, Settings): Save in either sends what changed
   const form = useThreadForm(thread)
+  // held here because another tab unmounts the editor
+  const agentsMd = useInstructionsDraft()
   const [tab, setTab] = useState(first ?? 'overview')
   // only a request that arrives after this page mounted counts; the count a page starts with is an old one
   const seen = useRef(settingsAsked)
@@ -108,7 +111,7 @@ export function ThreadOverviewPage({
             <OverviewTab thread={thread} />
           </TabsContent>
           <TabsContent value="instructions">
-            <InstructionsTab thread={thread} form={form} />
+            <InstructionsTab thread={thread} form={form} agentsMd={agentsMd} />
           </TabsContent>
           <TabsContent value="tools">
             <ToolsTab thread={thread} />

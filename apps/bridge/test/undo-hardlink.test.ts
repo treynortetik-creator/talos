@@ -1,6 +1,6 @@
 // A file with a second name is never read into an undo point (#2111): a turn that cannot read a protected file may still
 // hard-link it into its folder, and the bridge (not sandboxed) would then store the bytes where the turn can read them back.
-// Known gap, not tested here: a link made after the check and before add/cp runs (FOLLOWUPS SNAPSHOT-HARDLINK-RACE).
+// Names that change around the open are in undo-hardlink-race.test.ts (#2118).
 import { Database } from 'bun:sqlite'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { spawnSync } from 'node:child_process'

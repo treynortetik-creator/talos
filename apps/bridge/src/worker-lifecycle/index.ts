@@ -40,6 +40,7 @@ export const createWorkerLifecycle: typeof import('./lifecycle.ts').createWorker
 }
 // and the shared files the runner keeps beside the pane engine (nonce, wake and control)
 export { giveSession, type Handoff, peekHandoff, SDK_HOLD_S, takeHandoff, takeSession } from './switch.ts'
+export { quietWake, WakeNotices } from './wake-notices.ts'
 export { decideControl } from './wake-reader.ts'
 export { SLOT_STATES } from './worker-cap.ts'
 // two small helpers the host and the thread list share with the lifecycle's notices

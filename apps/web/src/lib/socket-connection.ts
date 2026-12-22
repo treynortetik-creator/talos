@@ -2,7 +2,9 @@
 // helper.
 import { newId, newUlid, parseFrame, WS_CLOSE } from '@talos-app/protocol'
 import { NoAnswerError } from './client.ts'
+import { doneOnReady } from './endNeedsYou.ts'
 import { releaseAllAcks } from './reloadHold.ts'
+import { createBlockedWatch } from './socket-blocked.ts'
 import {
   adoptCandidate,
   detachCandidate,
@@ -166,6 +168,7 @@ export function createSocketConnection(c: SocketCtx) {
         for (const u of unknownOfOpenCards(raw)) c.noteUnknown(u)
         for (const u of unknownOfReady(raw, frame)) c.noteUnknown(u) // a thread, status or session field left out
         for (const [eventId, patch] of c.inboxQueue) c.applyInboxPatch(eventId, patch) // the snapshot predates them
+        doneOnReady(c) // Mark done made while the socket was down, before the next line sends it
         c.readsOnReady(frame) // and the read marks made while the socket was down
         startPing(frame.policy.ping_ms)
         void c.flushOutbox()
@@ -191,6 +194,7 @@ export function createSocketConnection(c: SocketCtx) {
       if (next) return c.adoptCand(next) // the dial beside it carries on: no backoff wait, no new socket (and no drop to log)
       setMeta({ lastCloseCode: ev.code })
       noteDrop(ev.code, ev.reason, wasReady)
+      if (!wasReady) c.blocked.dialFailed(ev.code)
       if (ev.code === 4401 || ev.code === 4403) {
         set(() => ({ connection: 'offline' }))
         setMeta({ authFailed: true, authReason: ev.reason ? ev.reason : null })
@@ -267,6 +271,7 @@ export function createSocketConnection(c: SocketCtx) {
       } catch {}
     socketGone(sock)
     noteDrop(code, reason, wasReady)
+    if (!wasReady) c.blocked.dialFailed(code)
     setMeta({ lastCloseCode: code })
     scheduleReconnect(c)
   }
@@ -317,6 +322,7 @@ export function createSocketConnection(c: SocketCtx) {
     }
   }
 
+  c.blocked = createBlockedWatch(c)
   c.adoptCand = (sock) => adoptCandidate(c, sock, (s) => giveUpOn(s, DIAL_TIMEOUT_CODE, 'no handshake', false))
   c.canSend = canSend
   c.connect = connect

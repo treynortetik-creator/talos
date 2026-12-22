@@ -451,8 +451,9 @@ const NEEDS_YOU_STEPS: Record<string, (place: string) => string> = {
       : `press Esc in its pane ${place} to close it (Esc only)`,
   [NEEDS_YOU_USAGE_LIMIT]: (place) =>
     `press Esc in its pane ${place}, then /model <another model> (Talos presses nothing there: one option spends usage credits)`,
-  [NEEDS_YOU_UNTYPEABLE]: (place) =>
-    `look at what its screen shows ${place}; if it stays that way, your messages wait for it, and you can ask Main to take them`,
+  // no place: Restart is in the app, on the phone too
+  [NEEDS_YOU_UNTYPEABLE]: () =>
+    `restart it: that usually fixes this and keeps the conversation (Restart is in the thread's settings, under "Its own agent"); if it stays that way, your messages wait for it, and you can ask Main to take them`,
 }
 /**
  * What the owner does for a `needs_you.kind`, for the kinds that must never read as "answer it"; undefined for any other kind, one
@@ -895,7 +896,7 @@ export const HubPermResult = z.looseObject({
   /** With `session`: the hash the owner signed (permission.ts `sessionRulesHash`). The hook compares it with its own stored rules. */
   session_hash: z.string().max(100).optional().catch(undefined),
   /** With `decision: "answer"` only (an open AskUserQuestion): answer by the question's position ("0", "1"); the hook maps it to its own text. An older hook reads `answer` as none. */
-  answers: z.record(z.string().max(1000), z.string().max(600)).optional().catch(undefined),
+  answers: z.record(z.string().max(1000), z.string().max(4000)).optional().catch(undefined),
 })
 export const HubHubLine = z.discriminatedUnion('t', [
   HubWelcome,

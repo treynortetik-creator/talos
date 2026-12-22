@@ -339,6 +339,9 @@ printf -- '---\ntitle: Dana Ruiz\ntype: person\ndescription: a made-up vendor le
 for _i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$SD/gazetteer.json" ] && break; sleep 0.5; done
 grep -q 'dana ruiz' "$SD/gazetteer.json" 2>/dev/null && ok "session start rebuilds the memory-reflex name list in the background" || no "gazetteer not rebuilt at session start"
 
+# a long HANDOFF.md keeps its start and names the file (#2195)
+out="$(python3 -I "$KIT/scripts/tests/test_session_handoff.py" 2>&1)"; [ "$?" = 0 ] && ok "session start: a long HANDOFF keeps In flight, and its cut names the file (#2195)" || no "session-start handoff tests failed" "$(tail -5 <<<"$out")"
+
 # ================================================================ v1.1.2: symlink containment (a symlinked PARENT is as bad as a symlinked file)
 OUT="$SB/outside"; rm -rf "$OUT"; mkdir -p "$OUT/memory" "$OUT/scripts"
 printf 'SECRET-OUTSIDE-STATE\n' > "$OUT/memory/STATE.md"; printf 'SECRET-OUTSIDE-HANDOFF\n' > "$OUT/memory/HANDOFF.md"

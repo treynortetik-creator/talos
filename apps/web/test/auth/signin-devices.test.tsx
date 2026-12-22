@@ -268,7 +268,7 @@ describe('D9: a revoked browser makes a new key and enrolls again', () => {
     const { client, ensureDevice } = clientWith([key])
     stubNetwork({
       'GET /api/me': () => json(200, { device_pinned: false, has_passkey: true }),
-      'POST /api/auth/device/verify': () => json(409, { error: 'device_exists' }),
+      'POST /api/auth/device/verify': () => json(409, { error: 'some_other_conflict' }),
     })
     await expect(runEnrollment(newEnrollCode(), client)).rejects.toThrow()
     expect(ensureDevice).not.toHaveBeenCalledWith({ replace: true })

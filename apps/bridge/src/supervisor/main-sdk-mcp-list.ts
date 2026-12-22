@@ -3,8 +3,7 @@
 // Apart from main-sdk-mcp.ts, which keeps only the servers that need a sign-in.
 import { mcpServersFromSdk } from '@talos-app/protocol'
 import { realClock } from '../clock.ts'
-import { launchOffOf } from '../mcp-off.ts'
-import { startingOf, withOffServers } from '../mcp-off-list.ts'
+import { launchOffOf, startingOf, withOffServers } from '../mcp-off-list.ts'
 import type { SdkQuery } from '../sdk-thread/port.ts'
 import { bounded } from '../sdk-thread/runner-util.ts'
 import { writeMainMcpServers } from '../session/main-mcp-servers.ts'

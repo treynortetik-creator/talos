@@ -45,7 +45,7 @@ import type { SdkQuery, SdkQueryFn, SdkStore, SdkThreadPort, StoredSdk } from '.
 import { CUT_TOOLS_LINE } from '../../src/sdk-thread/rerun.ts'
 import { SdkThreadRunner } from '../../src/sdk-thread/runner.ts'
 import { fileSdkStore } from '../../src/sdk-thread/store.ts'
-import { makeSdkLink, restartAfterSignIn } from '../../src/supervisor/sdk-wiring.ts'
+import { closedForSignIn, makeSdkLink, restartAfterSignIn } from '../../src/supervisor/sdk-wiring.ts'
 import type { LoginPty } from '../../src/supervisor/signin.ts'
 import { signInDriverFor } from '../../src/supervisor/signin-wiring.ts'
 import type { WorkerEvent } from '../../src/worker-lifecycle/index.ts'
@@ -2341,6 +2341,23 @@ describe('the restart after a sign-in leaves alone what it should (R2-2, R2-3)',
     const { keys, pane } = paneCalls()
     await restartAfterSignIn(link, pane, 'pane-thread')
     expect(keys).toHaveLength(1)
+  })
+})
+
+describe('which threads a sign-in leaves alone (#2297)', () => {
+  it('one that is no longer in the list, or that the owner stopped; a list that cannot be read says nothing', async () => {
+    const r = mk()
+    const link = makeSdkLink()
+    link.bind(r.runner)
+    await r.runner.notify('trip')
+    await flush()
+    expect(closedForSignIn(link, [{ id: 'trip' }], 'trip')).toBe(false)
+    expect(closedForSignIn(link, null, 'trip')).toBe(false)
+    expect(closedForSignIn(link, [{ id: 'other' }], 'trip')).toBe(true)
+    await r.runner.stop('trip')
+    await flush()
+    expect(closedForSignIn(link, [{ id: 'trip' }], 'trip')).toBe(true)
+    expect(closedForSignIn(link, null, 'trip')).toBe(true)
   })
 })
 

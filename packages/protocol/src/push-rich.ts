@@ -26,6 +26,7 @@
 //   seal AAD    = "talos-push/v1|" + device_id + "|" + kind + "|" + (card_id ?? "") + "|" + push_id
 import { z } from 'zod'
 import { ACT_CERT_MAX_CHARS, type ActDeviceCertT, actCardSigningInput, checkActCert, RawP256 } from './act-device.ts'
+import { cardLinkCodes, cardWords } from './card-words.ts'
 import { b64urlDecode, b64urlEncode, utf8 } from './encoding.ts'
 import { sha256Hex } from './hash.ts'
 import { CardId, DeviceId, IsoTs, Sha256Ref, ThreadId, Ulid } from './ids.ts'
@@ -36,7 +37,6 @@ import {
   PERMISSION_OTHER_CHANNEL_NOTE,
   type PermissionAllowView,
   permissionCardAllowsPrimary,
-  visibleText,
 } from './permission.ts'
 import { redactLinkCodes } from './redact.ts'
 
@@ -500,28 +500,21 @@ export function normalizeNoticeText(text: string): string {
  *  changes the Mac's own settings (schedule, app_action) is open-in-the-app only, whatever risk the agent put on it. */
 export const NATIVE_APPROVABLE_KINDS: readonly string[] = CARD_KINDS.filter((k) => CARD_KIND_TABLE[k].nativeApprovable)
 
-const seeLines = (t: string) => t.split('\n').map(visibleText).join('\n')
-
 /**
  * The words a card push shows, built from the card alone so the relay (to seal it) and the Mac (to check what the phone
- * signed) get the same bytes. Invisible and direction-changing characters are made visible. `complete` is true only when
- * the whole card is in the text: nothing clipped, no attachment, no hidden payload (a permission card's payload is its
+ * signed) get the same bytes (`cardWords`). Invisible and direction-changing characters are made visible. `complete` is true only
+ * when the whole card is in the text: nothing clipped, no word taken out as a link code, no attachment, no hidden payload (a permission card's payload is its
  * own visible fields), a kind a notification may approve, and no destination (a card that names a recipient sends something
  * out). Only a complete card is offered an Approve button.
  */
 export function cardNotice(card: Omit<PermissionAllowView, 'state'>): { text: string; complete: boolean } {
-  const lines: string[] = [seeLines(card.title)]
-  if (card.summary) lines.push(seeLines(card.summary))
-  for (const d of card.destination) lines.push(seeLines(`${d.label}: ${d.value}`))
-  if (card.body) lines.push(seeLines(card.body))
-  for (const f of card.fields) lines.push(seeLines(`${f.label}: ${f.value}`))
-  if (card.warning) lines.push(seeLines(card.warning))
-  lines.push(seeLines(`Button: ${card.primary_label}`))
-  const full = normalizeNoticeText(lines.join('\n'))
+  const words = cardWords(card)
+  const full = normalizeNoticeText(words.text)
   const budget = SEAL_TEXT_MAX_BYTES - 300
   const fits = utf8(full).length <= budget && full.length <= 1200
   const whole =
     fits &&
+    !words.hides &&
     NATIVE_APPROVABLE_KINDS.includes(card.kind) &&
     card.attachments.length === 0 &&
     // A card that names where something goes ("To: someone@...") sends something out, whatever `kind` the agent gave it.
@@ -579,7 +572,9 @@ export function richContentFor(a: {
   threadId?: string
   card?: { id: string; risk?: 'low' | 'high'; payload_hash: string }
 }): RichContentT {
-  const body = clipUtf8(normalizeNoticeText(redactLinkCodes(a.text)), SEAL_TEXT_MAX_BYTES - 300)
+  // a card's words come from `cardNotice` with the codes already out: the same rule again changes nothing, and the phone hashes these bytes
+  const safe = a.kind === 'card' ? cardLinkCodes(a.text) : redactLinkCodes(a.text)
+  const body = clipUtf8(normalizeNoticeText(safe), SEAL_TEXT_MAX_BYTES - 300)
   const out: RichContentT = { v: 1, b: body || ' ', k: a.kind }
   if (a.subtitle) out.s = clipUtf8(a.subtitle, 60)
   if (a.threadId && ThreadId.safeParse(a.threadId).success) out.t = a.threadId

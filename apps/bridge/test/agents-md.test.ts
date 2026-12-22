@@ -369,4 +369,10 @@ describe('the review of 2026-11-11', () => {
     expect(diff).toContain('… (cut)')
     expect((diff as unknown as { isWellFormed(): boolean }).isWellFormed()).toBe(true)
   })
+  test('An external final-newline edit appears in the settings diff', async () => {
+    await svc.write({ thread_id: T, base_sha: null, text: 'Keep notes here.\n' })
+    writeFileSync(md(), 'Keep notes here.')
+    expect(await svc.changedOutside(T)).toBe(true)
+    expect((await svc.read({ thread_id: T })).outside_diff).toBeTruthy()
+  })
 })

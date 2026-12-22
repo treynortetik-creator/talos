@@ -226,8 +226,10 @@ Rules as built:
   the owner's own typing, a scrolled-back pane, the owner's draft in the box. Only time actually seen counts: looks further apart
   than 10 s are not one stretch, so a sleep or a stalled tick never passes the waits, and a clear look followed by a gap ends the run. After 60 s (`deafAfter.notice`)
   the thread gets ONE line: "The "<name>" thread has something on its screen Talos doesn't recognise, so Talos can't send it
-  messages right now. If it stays that way, your messages wait for it. You can have Main take them from the card." (the name is the owner's config text, quoted,
-  never words of Talos's own; no place to go). After 10 min (`deafAfter.needsYou`) it is **Needs you** (`needs_you` in `workers.json`, `since` = when the refusals began, kind "something
+  messages right now. Restarting it usually fixes this and keeps the conversation. Restart is in this thread's settings, under
+  "Its own agent". If it stays that way, your messages wait for it. You can have Main take them from the card." (the name is the
+  owner's config text, quoted, never words of Talos's own. Restart ends the session by signal and resumes it, so it needs no key
+  the guard would refuse). After 10 min (`deafAfter.needsYou`) it is **Needs you** (`needs_you` in `workers.json`, `since` = when the refusals began, kind "something
   Talos does not type into", the same kind as before, now in `WORKER_NEEDS_YOU_KINDS`, with a `needsYouStep`): the phone's
   Needs-you item and the thread list read it from `workers.json` like any other. A screen that reads fine for under 10 s
   (`deafAfter.recover`) does not end the run. A restart, park or relaunch ends the run with its recovery said (a relaunch finds the run again from the open notice record). A thread that flaps is told once in `noticeDebounce`: its notice record is closed, not forgotten, on recovery, and a run whose notice was held back says nothing about clearing. When it clears, the flag goes by itself and the thread gets one line: "Talos can
@@ -934,13 +936,19 @@ Asked for by the owner on 2026-11-15; the rules below are the build lead's.
 - **Missed and crashed.** Each runner tick sweeps: a row whose scheduler window passed (the Mac slept through it, Talos was
   off) is sent late and says so; a row left mid-send by a crash is sent again (a crash can repeat a wake, never lose one); a
   row whose job the owner deleted in Schedules is dropped.
+- **A time zone change.** The job is a local wall time, which the scheduler reads in the Mac's zone of the moment; the row holds
+  the instant. When the Mac moves, the wake still fires at that instant: a job that comes due early (moved east) is held until
+  then, and one that would come due late (moved west) is sent by the sweep. That send waits while the job is paused, switched
+  off or on hold, or everything is paused (as for any wake, until its 24-hour window has passed). Run now on a wake still sends
+  it at once.
 - **Limits.** More than 7 days ahead, or more than 20 pending for one session, still sets it with a `Warning:` line. Over 366
   days, and over 100 pending across all sessions (wakes stay within half of the 200 jobs a scheduler snapshot lists), are
   refused. With no scheduler, or one Talos does not manage, it is refused in words.
 - **Seen.** `workers.status` carries each dedicated thread's pending wakes (`threads[].wakes`, `wakes_total`) and main's
   (`main_wakes`, `main_wakes_total`), soonest first, at most 20 each, read row by row. The Session panel lists the wakes of
   the session that answers the thread, with time, note and Cancel (`thread.session.control` `cancel_wake` with `wake_id`).
-  `schedules_list` ends with the caller's pending wakes. The wake jobs also show in Schedules as "Talos wake-up".
+  `schedules_list` ends with the caller's pending wakes. The wake jobs also show in Schedules as "Talos wake-up",
+  at the time in the wake's row whatever zone the Mac is in, and as pending (never waiting for the agent) until then.
 - **Limits of this design.** Wakes ride the session runner, so they fire only while the bridge is live and connected to the
   relay, about a minute after their time; a Mac that is asleep wakes them late, never early.
 
@@ -1584,6 +1592,7 @@ scheduled run or a session's own wake timer:
 | What the entry says                               | Line while it waits                                | The reason the offer card gives (it used to be the row Main wrote)       |
 | ------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------ |
 | `needs_you` set                                   | none (the phone already says what it waits on)     | "it was waiting for you"                                                 |
+| `needs_you` is the deaf-thread alarm's kind       | none                                               | "it couldn't take messages", and why, with Restart                       |
 | `pointer_hold` `typed_unseen`                     | `<thread> is waiting for you: not picked up`       | the same                                                                 |
 | `pointer_hold` `draft`                            | `<thread> is waiting for you: unsent text`         | the same                                                                 |
 | `pointer_hold` `scrolled`                         | `<thread> is waiting for you: scrolled back`       | the same                                                                 |
@@ -1596,12 +1605,16 @@ scheduled run or a session's own wake timer:
 refuses the message, the hub no longer gives an owner `text`/`file` message or a card tap to Main. It parks it: the route row stays
 unclaimed (the session can still read it, and a recovered session is woken once more, once per recovery), a `route_offers` row says why, and ONE
 card in the thread lists what is waiting: "<thread> can't answer right now (<why>)" with **Have Main take it** and **Keep waiting** (**Drop it**
-instead of Keep waiting where waiting can never work: switched off, or a file that could not be placed; and for a card tap). A new
+instead of Keep waiting where waiting can never work: switched off, or a file that could not be placed; and for a card tap). When the thread's screen is the cause
+(the guard refused the pointer, or the deaf-thread alarm flagged it), the card says so, and that restarting the thread usually fixes it and keeps the conversation. A new
 parked message makes a NEW card for the whole set and refuses the old one. A tap on Have Main take it is stamped first, then each message is claimed
 and given to Main in order with the line "Main is taking it, as you asked."; a bridge restart at any step finishes the hand-over once. A
-Keep waiting, or a card left 24 h, leaves the rows waiting without a card. A card tap parked for 24 h is settled and its card says nothing ran.
+Keep waiting, or a card left 24 h, leaves the rows waiting without a card, except where waiting can never work: those get a new card. A card tap parked for 24 h is settled and its card says nothing ran.
 Scheduled runs, fleet and hand-off tasks and wakes are unchanged: they still go to Main at the deadline. When a sub-thread gets a lead of its
-own, its waiting messages move to that lead instead of being parked.
+own, its waiting messages move to that lead instead of being parked. A card whose messages have all left it says what became of
+each (Main is taking it, answered, sent again by a Retry, now waiting for another lead, dropped): a claim made by `supersede` keeps its reason in
+`claim_settled.retired`, so it never reads as "Answered". Such a card ends `done` only when every message was
+read or taken; otherwise it ends `failed` with `ran: false`, because the app shows a `done` card as "Changed" and hides the words.
 
 A status label is at most 80 UTF-16 units (`ThreadStatus.label`), so a long thread name is cut on a whole character and ends in an
 ellipsis; the words after it are never cut.

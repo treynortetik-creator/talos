@@ -379,7 +379,7 @@ New auth modes for the route-table enum: `health-token` and `share-token`. New r
 1. **State.** Keep the last beat, `external_check_last_at`, `last_mac_alert_at` and per-outage flags in store state
    (`setState`), so a redeploy doesn't forget them. `up_since` = process start.
 2. **Bridge rule:**
-   - `session_stopped` after 5 min, once per outage, and not within `MAC_ALERT_MIN_GAP_MIN` of the previous one. A
+   - `session_stopped` after 5 min, once per outage, and not within `MAC_ALERT_MIN_GAP_MIN` of the previous one. It and `mac_back` (sent once the bridge has been back for two minutes) share one tag; both and `messages_waiting` live 12 hours. A health alert that every phone refused is tried again after 1, 2, 4 and 8 minutes, then hourly; a device that took it is not rung again (#2408). A
      laptop opened and shut five times an evening gets one push.
    - `mac_back` only if a down push went out in that outage, and never in the quiet window.
 3. **Mod rule:** bridge online, `mod.expected`, `last_seen` older than `MOD_QUIET_MIN` → `mod_quiet` once per outage.
@@ -543,6 +543,10 @@ CREATE TABLE IF NOT EXISTS fts_files_v2 (media_id TEXT NOT NULL, ord INTEGER NOT
 - **Terms.** Split on whitespace, keep `"phrases"`, ≤ 12 terms, each an FTS string literal with `"` doubled. The last
   bare term of 2 or more characters gets `*`. `-word` → `NOT "word"`, never alone: a NOT-only query is an FTS5 syntax
   error, so it's dropped.
+- **Chinese, Japanese and emoji** (`literal-runs.ts` in the protocol, `search/plan.ts`). `unicode61` reads an unspaced run as
+  one word and an emoji as nothing, so a term with either is also looked for as written: a `LIKE` over the text the index
+  already stores, joined to the `MATCH` of the other words. The index and its text are unchanged, so nothing is rebuilt. With
+  no other word there is no bm25, and `relevance` is newest first. The memory browser (V5) does not do this.
 - **Ranking, `relevance`** (fixed in rev 2; bm25 is lower-is-better):
   1. SQL takes the top 200 candidates by
      `ORDER BY bm25(msg_fts, 4.0, 4.0, 3.0, 2.0, 1.0, 1.5) ASC` (text, share, transcript, names, files, card).

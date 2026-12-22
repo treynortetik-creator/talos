@@ -251,19 +251,19 @@ struct AutoUpdateCoreTests {
   // MARK: the swap's liveness and the failure memory
 
   @Test func theSwapIsKnownByItsPidAndItsStartTimeAndOnlyForThirtyMinutes() {
-    let now = 1_800_000_000.0
     var p = Self.pending
     p.helper_pid = 4242
     p.helper_started = 77.5
-    p.started_at = ISOTime.string(now - 60)
-    #expect(AutoUpdate.helperAlive(p, now: now) { $0 == 4242 ? 77.5 : nil })
-    #expect(!AutoUpdate.helperAlive(p, now: now) { $0 == 4242 ? 78.5 : nil }, "the pid used again by another process")
-    #expect(!AutoUpdate.helperAlive(p, now: now) { _ in nil }, "gone")
-    p.started_at = ISOTime.string(now - AutoUpdate.applyCap)
-    #expect(!AutoUpdate.helperAlive(p, now: now) { _ in 77.5 }, "over its time")
+    func alive(awake: Double = 100, start: Double? = 77.5, began: Double? = 40) -> Bool {
+      AutoUpdate.helperAlive(p, awake: awake, processStart: { $0 == 4242 ? start : nil }, awakeStart: { _ in began })
+    }
+    #expect(alive())
+    #expect(!alive(start: 78.5), "the pid used again by another process")
+    #expect(!alive(start: nil), "gone")
+    #expect(!alive(awake: 40 + AutoUpdate.applyCap), "over its time")
+    #expect(alive(began: nil), "its awake start unreadable: not a reason to stop it")
     p.helper_started = nil
-    p.started_at = ISOTime.string(now - 60)
-    #expect(!AutoUpdate.helperAlive(p, now: now) { _ in 77.5 }, "no start time recorded: never trusted")
+    #expect(!alive(), "no start time recorded: never trusted")
   }
 
   @Test func aFailedVersionWaitsADay() {

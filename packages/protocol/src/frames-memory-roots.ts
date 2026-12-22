@@ -1,4 +1,4 @@
-// Which folders the Memory screen's Notes show, picked in Settings (owner, 2026-11-15; until then only `talos-app memory init`
+// Which folders thread sessions may look up notes in, picked in Settings (owner, 2026-11-15; until then only `talos-app memory init`
 // in a terminal set them). Split out of frames.ts, which re-exports them. Both are signed requests answered on the bridge's
 // read queue, like agents_md.*: the relay never stores or replays them, it passes them to the Mac and back to the asking
 // socket. The Mac checks every name against its own listing of the agent folder at write time; a name is never joined onto a
@@ -27,9 +27,9 @@ export const MEMORY_ROOTS_WORDING = {
   notSetUp: "Your Mac doesn't have an agent folder for Memory yet.",
   unknown: "One of those folders isn't in your agent folder any more. Pick again.",
   saveFailed: "Your Mac couldn't save the folder choice.",
-  saved: 'Saved. Notes show these folders now.',
+  saved: 'Saved. Thread sessions can now look up notes in these folders.',
   nestedKept: 'Saved. None of these folders are picked now; a folder set up at your Mac stays on.',
-  off: 'No folders picked, so Notes is off. Pick a folder to turn it back on.',
+  off: "No folders picked, so thread sessions can't look up notes. Pick a folder to turn it back on.",
   broken:
     "Your Mac's memory settings file has a mistake in it. Fix it at your Mac (talos-app memory show says what), then pick here.",
 } as const
@@ -40,8 +40,8 @@ export const MemoryFoldersFrame = ownerFrame('memory.folders', {
 })
 
 /**
- * Notes shows exactly these folders (each a name from the last listing), and Memory browsing is on; an empty list turns
- * browsing off. The owner's own signed choice: no confirm. Answered by `memory.folders_result` with `saved`.
+ * Thread sessions may look up notes in exactly these folders (each a name from the last listing), and the lookup is on; an
+ * empty list turns it off. The owner's own signed choice: no confirm. Answered by `memory.folders_result` with `saved`.
  */
 export const MemoryRootsSetFrame = ownerFrame('memory.roots_set', {
   request_id: Ulid,

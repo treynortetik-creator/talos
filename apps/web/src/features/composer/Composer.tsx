@@ -9,22 +9,25 @@ import { useTalosClient } from '../../lib/client.ts'
 import { useStorage } from '../../lib/storageContext.tsx'
 import { SlashPicker, useSlashPicker } from '../session/SlashPicker.tsx'
 import { useSessionController } from '../session/store.ts'
+import { PHONE_QUERY, useMediaQuery } from '../settings/useMedia.ts'
 import { ChipList, useChipUpkeep } from './ComposerChips.tsx'
-import { ErrorLine, NoteLine, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
+import { ErrorLine, NoteLine, PickingBar, ReplyBar, TooLongBar } from './ComposerNotices.tsx'
 import { QuoteList } from './ComposerQuotes.tsx'
 import { ComposerToolbar } from './ComposerToolbar.tsx'
-import { type Chip, EMPTY_CHIPS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
+import { type Chip, EMPTY_CHIPS, EMPTY_PICKS, EMPTY_QUOTES, useComposerStore } from './composerStore.ts'
 import { useChipRefs } from './useChipRefs.ts'
 import { useComposerAttachments } from './useComposerAttachments.ts'
 import { useComposerDraft } from './useComposerDraft.ts'
 import { useComposerKeyboard } from './useComposerKeyboard.ts'
-import { type Note, useComposerSend } from './useComposerSend.ts'
+import { type Note, PICK_WAIT, useComposerSend } from './useComposerSend.ts'
 import { useComposerStop } from './useComposerStop.ts'
 import { useComposerTextBox } from './useComposerTextBox.ts'
 import { useReplyQuote } from './useReplyQuote.ts'
 
 export function Composer({ threadId, placeholder }: { threadId: string; placeholder?: string }) {
   const client = useTalosClient()
+  // On a phone + , the text and Send share one line (app.css, .composer-root[data-inline])
+  const inline = useMediaQuery(PHONE_QUERY)
   const storage = useStorage()
   const [text, setText] = useState('')
   // Chips live in the store, per thread: switching threads and coming back keeps them, and an upload goes on meanwhile.
@@ -34,6 +37,8 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     (next: Chip[] | ((cur: Chip[]) => Chip[])) => storeSetChips(threadId, next),
     [storeSetChips, threadId],
   )
+  const picks = useComposerStore((s) => ownValue(s.picks, threadId)) ?? EMPTY_PICKS
+  const picking = picks[0]?.what
   const quotes = useComposerStore((s) => ownValue(s.quotes, threadId)) ?? EMPTY_QUOTES
   const removeQuote = useComposerStore((s) => s.removeQuote)
   const setLastBox = useComposerStore((s) => s.setLastBox)
@@ -60,6 +65,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     text,
     taRef,
     chips,
+    picks,
     quotes,
     setChips,
     replyTarget,
@@ -100,6 +106,10 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
   useEffect(() => {
     if (!uploading) setNote((n) => (n?.text.startsWith('Waiting for the upload') ? null : n))
   }, [uploading])
+  // and the one about a photo on its way, once it has come, failed or is no longer waited for
+  useEffect(() => {
+    if (!picking) setNote((n) => (n?.text.startsWith(PICK_WAIT) ? null : n))
+  }, [picking])
   const focusPadding = (event: MouseEvent<HTMLDivElement>) => {
     if (event.target === event.currentTarget) taRef.current?.focus({ preventScroll: true })
   }
@@ -107,6 +117,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
     <div
       className="composer-root relative mx-auto w-full max-w-[var(--chat-w,760px)] shrink-0 px-3 pt-2 pb-[max(0.5rem,var(--safe-b))]"
       data-testid="composer"
+      data-inline={inline || undefined}
     >
       <SlashPicker picker={picker} onChoose={(it) => void choose(it)} />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the card extends the textarea's pointer target */}
@@ -116,6 +127,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
         onClick={focusPadding}
       >
         {note && <NoteLine note={note} />}
+        {picking && <PickingBar what={picking} onStop={att.stopWaiting} />}
         {error && <ErrorLine error={error} />}
         {tooLong && (
           <TooLongBar length={text.length} uploading={uploading} onSendAsFile={() => void att.sendAsFile()} />
@@ -139,7 +151,6 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           setText={setText}
           clearNote={() => setNote(null)}
           taRef={taRef}
-          focusPadding={focusPadding}
           syncFromDom={syncFromDom}
           onKeyDown={onKeyDown}
           onPaste={(e) => {
@@ -160,7 +171,7 @@ export function Composer({ threadId, placeholder }: { threadId: string; placehol
           choosePicker={att.choosePicker}
           iosWeb={att.iosWeb}
           canSend={canSend}
-          waiting={uploading}
+          waiting={picking ? `Waiting for your ${picking}` : uploading ? 'Waiting for the upload' : undefined}
           tooLong={tooLong}
           stop={stop}
           onSend={() => void send()}
