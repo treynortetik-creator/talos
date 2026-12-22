@@ -10,6 +10,9 @@ import { ThreadRouter } from '../src/router/router.ts'
 import { BridgeStopping } from '../src/stopping.ts'
 import { readInbound, workerStoreOf } from '../src/tools/read-inbound.ts'
 import { type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { undoOn } from './undo-on.ts'
+
+undoOn()
 
 // the waits of one test (the harness, a restart's hand-over) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))

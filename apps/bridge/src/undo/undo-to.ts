@@ -1,11 +1,13 @@
 // "Undo to here": put a message's folder back the way its undo point saw it, then say so with one line in the message's
 // thread that the session hears too, so the conversation keeps its context and knows its files moved back. The chat
 // itself is not rewound. Only the paths in `deletes` that are new since the point are deleted (restore.ts).
+import { UNDO } from '@talos-app/protocol'
 import { type BridgeContext, postSystemNotice, threadRef } from '../context.ts'
 import type { RunAsync } from '../run-command.ts'
 import { firstWords } from '../worker/handoff.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { applyRestore, type RestoreDone, type RestoreSeams } from './restore.ts'
+import { UNDO_OFF } from './switch.ts'
 
 export async function undoTo(
   ctx: BridgeContext,
@@ -19,6 +21,7 @@ export async function undoTo(
     seams?: RestoreSeams
   },
 ): Promise<RestoreDone> {
+  if (!UNDO.on) return { ok: false, why: UNDO_OFF } // the one way to a restore, whoever asks
   const points = new UndoPoints(ctx.store.db)
   const row = points.get(o.messageId)
   if (!row) return { ok: false, why: 'This message has no undo point.' }

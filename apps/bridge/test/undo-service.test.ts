@@ -27,6 +27,9 @@ import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { UNDO_HOLD_MS, UndoService } from '../src/undo/service.ts'
 import { type Snapshot, type SnapshotOpts, snapshotFolder } from '../src/undo/snapshot.ts'
 import { StoreLock } from '../src/undo/store-lock.ts'
+import { undoOn } from './undo-on.ts'
+
+undoOn()
 
 // deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
 beforeAll(() => {

@@ -23,6 +23,9 @@ import { UndoPoints } from '../src/undo/points.ts'
 import { UNDO_HOLD_MS } from '../src/undo/service.ts'
 import { type Snapshot, type SnapshotOpts, snapshotFolder } from '../src/undo/snapshot.ts'
 import { advanceSteps, HARNESS_START_MS, type Harness, sleep, startHarness, waitFor } from './helpers.ts'
+import { undoOn } from './undo-on.ts'
+
+undoOn()
 
 // the waits of one test (the harness start, the held message, the restart, the result) add up past bun's 5 s default
 setDefaultTimeout(t(30_000))

@@ -8,8 +8,10 @@ import { UndoCards } from './card.ts'
 import { UndoMarks } from './marks.ts'
 import { UndoPoints } from './points.ts'
 import { UndoService } from './service.ts'
+import { noteUndoSwitch } from './switch.ts'
 
 export function wireUndo(ctx: BridgeContext, opts: BridgeOptions['undo']): void {
+  noteUndoSwitch(ctx.store, ctx.clock.now())
   const points = new UndoPoints(ctx.store.db)
   const undo = new UndoService({
     points,

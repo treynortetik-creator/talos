@@ -1,9 +1,9 @@
 // "Undo to here" in an owner message's menu: shown only when the relay says undo/1 and the message carries its undo
 // point; it asks the Mac once (a signed undo.request) and then says nothing (the card comes) or the Mac's why, under
 // the menu. Too large and not saved are said, not offered. Closing the menu ends the wait.
-import { type MessageT, UNDO_FEATURE } from '@talos-app/protocol'
+import { type MessageT, UNDO, UNDO_FEATURE } from '@talos-app/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { MessageView } from '../../src/features/threads/MessageView.tsx'
 import { ClientProvider, TalosClientError } from '../../src/lib/client.ts'
 import { createMetaStore, MetaProvider } from '../../src/lib/connectionMeta.ts'
@@ -12,6 +12,14 @@ import { createMemoryStorage } from '../../src/lib/storage.ts'
 import { StorageProvider } from '../../src/lib/storageContext.tsx'
 import { setup } from '../cards/helpers.tsx'
 
+const SHIPPED = UNDO.on
+// it ships switched off; these tests cover the action for when it is on
+beforeAll(() => {
+  UNDO.on = true
+})
+afterAll(() => {
+  UNDO.on = SHIPPED
+})
 afterEach(() => {
   cleanup()
   vi.useRealTimers()
@@ -53,6 +61,23 @@ const openMenu = () => fireEvent.click(screen.getByTestId('msg-actions'))
 const asked = (client: FakeClient) => client.sent.filter((f) => f.type === 'undo.request')
 
 describe('Undo to here', () => {
+  it.each(['ready', 'not_saved', 'too_large'] as const)(
+    'switched off: a message that holds a %s point says nothing',
+    (state) => {
+      expect(SHIPPED).toBe(false)
+      UNDO.on = SHIPPED
+      try {
+        mount(msg({ undo: { state } } as Partial<MessageT>))
+        openMenu()
+        expect(screen.queryByTestId('msg-undo')).toBeNull()
+        expect(screen.queryByTestId('msg-undo-off')).toBeNull()
+        expect(document.body.textContent).not.toMatch(/undo/i)
+      } finally {
+        UNDO.on = true
+      }
+    },
+  )
+
   it('a ready point: asks the Mac once, for this message, and closes when the card is on its way', async () => {
     const client = mount(msg())
     client.sendOwnerFrame = vi.fn(async () => {})

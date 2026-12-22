@@ -2,11 +2,12 @@
 // signature and the frame id. The bridge answers with the undo card for that owner message (card.ts: nothing is
 // restored until the owner approves it), or says why not, in an `undo.request.result` under the same `control_id`. The
 // result is recorded (history.sqlite kv) before it is sent, so a relay replay re-sends it instead of asking twice.
-import { ErrorCode, type ErrorCodeT, type Frame, newUlid } from '@talos-app/protocol'
+import { ErrorCode, type ErrorCodeT, type Frame, newUlid, UNDO } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { RESET_REFUSAL, signedBeforeReset } from '../history-recover.ts'
 import { say } from '../owner-words.ts'
 import { UndoPoints } from './points.ts'
+import { UNDO_OFF_TEXT } from './switch.ts'
 
 type Of<T extends Frame['type']> = Extract<Frame, { type: T }>
 type Result = { ok: boolean; code?: ErrorCodeT; text: string; cardId?: string }
@@ -70,6 +71,7 @@ export function resendUndoRequest(ctx: BridgeContext, controlId: string): void {
 }
 
 async function answer(ctx: BridgeContext, f: Of<'undo.request'>, early: (r: Result) => void): Promise<Result> {
+  if (!UNDO.on) return { ok: false, text: UNDO_OFF_TEXT } // an app from before the switch still offers it
   const cards = ctx.undoCards
   if (!cards)
     return { ok: false, text: say({ mac: 'Undo is not on for this Mac.', linux: 'Undo is not on for this computer.' }) }

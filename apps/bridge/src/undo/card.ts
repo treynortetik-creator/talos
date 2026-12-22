@@ -13,6 +13,7 @@ import {
   newId,
   payloadHash,
   threadSessionMode,
+  UNDO,
   UNDO_FEATURE,
   UndoCardPayload,
   type UndoCardPayloadT,
@@ -31,6 +32,7 @@ import { hasBadBytes, showName } from './names.ts'
 import { type UndoPointRow, UndoPoints } from './points.ts'
 import { planRestore, type RestoreSeams, UNDO_DELETES } from './restore.ts'
 import { NAMES_DIFFER } from './snapshot.ts'
+import { BEFORE_SWITCH, UNDO_OFF_TEXT, undoSince } from './switch.ts'
 import { undoTo } from './undo-to.ts'
 
 /** What a second undo is told while one runs. The web shows it as it is; it never matches on the words. */
@@ -80,10 +82,12 @@ export class UndoCards {
 
   /** Shows the undo card for one owner message's point. */
   async propose(messageId: string, onPassed?: () => void | Promise<void>): Promise<ProposeResult> {
+    if (!UNDO.on) return { ok: false, why: UNDO_OFF_TEXT }
     if (!this.relayFeatures.includes(UNDO_FEATURE))
       return { ok: false, why: 'The relay and the app need updating before they can show an undo card.' }
     const row = this.points().get(messageId)
     if (!row) return { ok: false, why: 'This message has no undo point.' }
+    if (row.created_at < undoSince(this.ctx.store)) return { ok: false, why: BEFORE_SWITCH }
     if (row.state !== 'ready')
       return {
         ok: false,
@@ -309,10 +313,12 @@ export class UndoCards {
   /** The owner's answer. Only Undo files does anything; it restores what the APPROVED binding names, nothing else. */
   async onResolved(row: LedgerRow, action: 'primary' | 'kill' | 'revise', approved: CardBinding, cardId: string) {
     if (action !== 'primary') return
+    if (!UNDO.on) return this.end(cardId, false, UNDO_OFF_TEXT) // a card from before the switch: it closes, saying so
     const payload = UndoCardPayload.safeParse(approved.payload)
     if (!payload.success) return this.end(cardId, false, 'The card could not be read. Nothing was changed.')
     const point = this.points().get(payload.data.message_id)
-    const why = mismatch(point, payload.data, row.thread_id)
+    const old = point && point.created_at < undoSince(this.ctx.store) ? BEFORE_SWITCH : undefined
+    const why = old ?? mismatch(point, payload.data, row.thread_id)
     if (why) {
       this.ctx.log.security('undo card refused at apply', { card: cardId, why })
       return this.end(cardId, false, `${why} Nothing was changed.`)

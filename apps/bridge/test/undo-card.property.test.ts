@@ -13,6 +13,9 @@ import { UndoPoints } from '../src/undo/points.ts'
 import { UNDO_DELETES } from '../src/undo/restore.ts'
 import { snapshotFolder } from '../src/undo/snapshot.ts'
 import { type Harness, startHarness, waitFor } from './helpers.ts'
+import { undoOn } from './undo-on.ts'
+
+undoOn()
 
 // deleting in an undo is off (undo-no-delete.test.ts); these tests cover how it judges a file for when it is back (#2186)
 beforeAll(() => {

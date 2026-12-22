@@ -1,9 +1,10 @@
 // A message's undo point as the app sees it ("Undo to here"): its state rides on the message's delivered receipt
 // and history rows. A late, replaced or pruned point updates the app with another receipt, only after delivery.
-import { UNDO_FEATURE, type UndoPointStateT } from '@talos-app/protocol'
+import { UNDO, UNDO_FEATURE, type UndoPointStateT } from '@talos-app/protocol'
 import type { BridgeContext } from '../context.ts'
 import { receiptFrame } from '../frames-out.ts'
 import type { UndoPoints } from './points.ts'
+import { undoSince } from './switch.ts'
 
 type Mark = { state: UndoPointStateT }
 
@@ -27,18 +28,18 @@ export class UndoMarks {
   setRelayFeatures(features: readonly string[]): void {
     this.relayFeatures = features
     if (!this.on()) return
-    // A disconnect can lose the ephemeral receipt. A ready mark without a ready point is still due.
+    // A disconnect can lose the ephemeral receipt. A ready mark without a ready point that counts is still due.
     const pending = this.ctx.store.db
       .query(`
       SELECT m.message_id FROM undo_marks m LEFT JOIN undo_points p ON p.message_id = m.message_id
-      WHERE m.state = 'ready' AND p.state IS NOT 'ready'
+      WHERE m.state = 'ready' AND (p.state IS NOT 'ready' OR p.created_at < ?)
     `)
-      .all() as { message_id: string }[]
+      .all(undoSince(this.ctx.store)) as { message_id: string }[]
     this.changed(pending.map((m) => m.message_id))
   }
 
   on(): boolean {
-    return this.relayFeatures.includes(UNDO_FEATURE)
+    return UNDO.on && this.relayFeatures.includes(UNDO_FEATURE)
   }
 
   private last(id: string) {
@@ -62,6 +63,7 @@ export class UndoMarks {
   of(messageId: string): Mark | undefined {
     if (!this.on()) return undefined
     const row = this.points.get(messageId)
+    if (row?.state === 'ready' && row.created_at < undoSince(this.ctx.store)) return { state: 'not_saved' }
     if (row) return { state: row.state }
     const state = this.last(messageId)?.state
     return state ? { state: state === 'ready' ? 'not_saved' : state } : undefined

@@ -11,6 +11,12 @@ import { CardId, IsoTs, MsgId, ThreadId, Ulid } from './ids.ts'
  */
 export const UNDO_FEATURE = 'undo/1'
 
+/**
+ * The one switch for "Undo to here", read by the bridge (apps/bridge/src/undo/switch.ts) and the app (UndoToHere.tsx). It is
+ * off: an undo could still lose work in rare folders (#2182, #2314, #2186). Tests of undo itself switch it on.
+ */
+export const UNDO: { on: boolean } = { on: false }
+
 /** An owner message's undo point: saved, too large to save, or not saved. */
 export const UndoPointState = z.enum(['ready', 'not_saved', 'too_large'])
 export type UndoPointStateT = z.infer<typeof UndoPointState>

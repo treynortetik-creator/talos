@@ -1,5 +1,9 @@
 # Changelog
 
+## The Mac app says version 0.1.44
+
+- "Undo to here" is switched off for now, because we kept finding cases where undo could lose work. The menu item is gone and Talos saves no new undo points. If an undo card is still open, approving it changes nothing: the card closes and says undo is off. In 0.1.42 undo could delete files for good that Talos had never saved. In 0.1.42 and 0.1.43, in a folder that isn't a Git repo but has one inside it, it could also take newer commits off that repo's branch. Nothing is deleted by switching it off: your files and the undo points already saved stay where they are. When undo comes back, it will only use points saved from then on (#2182, #2314).
+
 ## The Mac app says version 0.1.43
 
 - "Undo to here" no longer deletes files. In 0.1.42 it could delete files for good that Talos had never saved, for example a file with a second name (a hard link) that your agent had moved or renamed. Undo now only brings back what your agent changed or removed. New files stay, including a renamed folder, so you may see both the old and the new one; remove what you don't want yourself. Deleting comes back once undo uses the Trash. Don't edit files in the folder between opening the card and approving it: undo can put such a file back to its old version, and your edit is lost (#2182).

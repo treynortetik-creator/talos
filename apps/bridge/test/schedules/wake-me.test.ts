@@ -27,7 +27,10 @@ import { WorkersReader } from '../../src/worker/files.ts'
 import { WorkerStore } from '../../src/worker/store.ts'
 import { noteStatusSent } from '../../src/worker/working-row.ts'
 import { eventually } from '../helpers.ts'
+import { undoOn } from '../undo-on.ts'
 import { restartBridge, SCHED_START_MS, type SchedHarness, startSched, waitFor } from './harness.ts'
+
+undoOn()
 
 // real Chronos processes and minutes of injected time: what longTimeouts() sets (60 s), written out so timing-lint can see it
 setDefaultTimeout(t(60_000))

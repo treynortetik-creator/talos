@@ -3,7 +3,7 @@
 // and that answer is a line under the menu, never a line in the thread. Shown only when the relay says undo/1 and the
 // message carries its undo point, which only a Mac that can undo sets: no new bridge feature (the hello is at its cap).
 // The wait ends with the menu: closing it stops listening, and a late answer is dropped.
-import { type FrameOf, type MessageT, newUlid, UNDO_FEATURE } from '@talos-app/protocol'
+import { type FrameOf, type MessageT, newUlid, UNDO, UNDO_FEATURE } from '@talos-app/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { TalosClientError, useTalosClient } from '../../lib/client.ts'
 import { capital, useHostWords } from '../../lib/hostWords.ts'
@@ -47,7 +47,7 @@ export function UndoToHere({ m, onCard }: { m: MessageT; onCard: () => void }) {
     }
   }, [client])
 
-  if (feature !== 'on' || !m.undo) return null
+  if (!UNDO.on || feature !== 'on' || !m.undo) return null
   if (m.undo.state !== 'ready')
     return (
       <span data-testid="msg-undo-off" className={`${ITEM} text-sm text-text-2`}>

@@ -679,7 +679,7 @@ describe('OC1: routing and read_inbound', () => {
         direction: 'from_bridge',
       })
       expect(upd.result).toMatchObject({ ok: false, ran: false })
-      await waitFor(() => t.notices().some((x) => x.includes('Book the hotel')), 5000, 'the owner notice')
+      await waitTicking(clock, () => t.notices().some((x) => x.includes('Book the hotel')), 15_000)
       expect(t.hh.bridge.ctx.ledger.get(t.id)?.state).toBe('failed')
       t.channel.open = true // the channel mends: the decision must not be sent now
       await pastClaimDeadline(clock, CLAIM_DEADLINE_MS)
@@ -702,7 +702,8 @@ describe('OC1: routing and read_inbound', () => {
         expect(t.notices().includes(said)).toBe(false) // not told "didn't reach" before the owner has chosen
         expect(t.sentToMain).toHaveLength(0)
         await tapOffer(t.hh) // Have Main take it, while main's channel is closed
-        await waitFor(() => t.notices().includes(said), 5000, `the owner notice (${t.notices().join(' | ')})`)
+        // ticking: a connection that dropped during the clock jump comes back on this clock, and only then does the tap arrive
+        await waitTicking(clock, () => t.notices().includes(said), 15_000)
         expect(t.hh.bridge.ctx.ledger.get(t.id)?.state).toBe('done') // nothing was running: not a failure
         expect(t.failedUpdates()).toHaveLength(0)
         t.channel.open = true

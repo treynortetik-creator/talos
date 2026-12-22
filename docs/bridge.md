@@ -193,6 +193,10 @@ I/O error or cannot be opened is left alone and the bridge stops, including when
 
 ### Undo to here
 
+Undo is switched off (`UNDO` in `packages/protocol/src/undo.ts`, one switch for the bridge and the app). While it is off the app
+does not offer it, no point is taken or pruned, and a request or an approved card is refused with one line. Points already saved
+stay on disk. Once it is on again, only points taken after that moment count. The rest of this section is how it works when on.
+
 Before an owner message's turn the bridge saves an undo point of the folder the turn runs in (`apps/bridge/src/undo`). In a
 git repo it is a commit under `refs/talos/undo/<thread>/<turn>`, built from a temporary index; anywhere else it is a copy.
 "Undo to here" on the message sends a signed `undo.request`; the bridge answers with an undo card listing what comes back and

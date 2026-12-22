@@ -7,6 +7,9 @@ import { HistoryStore } from '../src/history-store.ts'
 import { nullLogger } from '../src/log.ts'
 import { UndoMarks } from '../src/undo/marks.ts'
 import { UndoPoints } from '../src/undo/points.ts'
+import { undoOn } from './undo-on.ts'
+
+undoOn()
 
 function rig() {
   const store = new HistoryStore(':memory:')

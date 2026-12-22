@@ -28,6 +28,9 @@ import { type UndoPointRow, UndoPoints } from '../src/undo/points.ts'
 import { applyRestore, planRestore, type TrustCache, UNDO_DELETES } from '../src/undo/restore.ts'
 import { type SnapshotOpts, snapshotFolder } from '../src/undo/snapshot.ts'
 import { type Harness, pushCardResolvePastRelay, startHarness, waitFor } from './helpers.ts'
+import { undoOn } from './undo-on.ts'
+
+undoOn()
 
 let h: Harness | undefined
 const made: string[] = []

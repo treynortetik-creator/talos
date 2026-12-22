@@ -5,6 +5,7 @@
 //
 // Points for one thread are taken, recorded and pruned one at a time (KeyedChain): a copy's folder is named by thread
 // and turn only, so a prune running beside a record could remove a fresh copy (points.ts).
+import { UNDO } from '@talos-app/protocol'
 import type { Clock } from '../clock.ts'
 import { KeyedChain } from '../keyed-chain.ts'
 import type { Logger } from '../log.ts'
@@ -73,7 +74,10 @@ export class UndoService {
 
   constructor(readonly deps: UndoDeps) {
     this.lock = new StoreLock(deps.undoDir, deps.startOf)
-    this.swept = this.sweep().catch((e) => deps.log.warn('undo store not swept', { error: (e as Error).message }))
+    // undo switched off: nothing in the store is touched
+    this.swept = (UNDO.on ? this.sweep() : Promise.resolve()).catch((e) =>
+      deps.log.warn('undo store not swept', { error: (e as Error).message }),
+    )
   }
 
   private async sweep(): Promise<void> {
@@ -118,7 +122,7 @@ export class UndoService {
   before(t: UndoTurn): Promise<void> {
     const last = t.messages.at(-1)
     if (!last) return Promise.resolve()
-    if (this.abandoned) return Promise.resolve()
+    if (this.abandoned || !UNDO.on) return Promise.resolve() // switched off: no point, no row and nothing pruned
     const ac = new AbortController()
     let late = false
     let gaveUp = false
